@@ -6159,6 +6159,28 @@ export default function App() {
         res={res}
         cat={cat}
         pjName={pjName}
+        projects={projects}
+        actions={{
+          openProject: (proj) => handleOpenProject(proj),
+          exportPdf: (mode, kind) => {
+            if (kind === "standard") void handleExportPdf(mode);
+            else void handleExportStep4Pdf(kind === "merged", mode);
+          },
+          exportXlsx: (mode, kind) => {
+            if (kind === "standard") void handleExportXlsx(mode);
+            else void handleExportStep4Xlsx(kind === "merged", mode);
+          },
+          exportBackup: () => handleBackupSave(),
+          openSaveDialog: () => {
+            setAiOpen(false);
+            openSaveDialog();
+          },
+          goToStep: (st) => {
+            setAiOpen(false);
+            goToStep(st);
+          },
+          setViewMode: (v) => setState((prev) => ({ ...prev, view: v })),
+        }}
         onCopyText={copyText}
         onToast={toast}
       />
