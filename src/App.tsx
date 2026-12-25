@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import appIconUrl from "./assets/app-icon.png";
 import Splash from "./components/Splash";
 import Step4Workspace, { DEFAULT_PRICING, buildStep4ExportData } from "./components/Step4Workspace";
+import SmartAssistant from "./components/SmartAssistant";
 import {
   AR_DIGITS,
   BASE_REL,
@@ -450,6 +451,7 @@ export default function App() {
   // UI Popups, Modals & Banners
   const [welOpen, setWelOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const [step4CutSel, setStep4CutSel] = useState<Record<string, boolean>>({});
   const [s4IncSpecs, setS4IncSpecs] = useState(true);
   const [s4IncCut, setS4IncCut] = useState(true);
@@ -3144,6 +3146,15 @@ export default function App() {
               }}
             >
               🎨
+            </button>
+            <button
+              type="button"
+              className="thm"
+              title="المساعد الذكي (صوتي ونصي — قراءة فقط)"
+              aria-label="المساعد الذكي"
+              onClick={() => setAiOpen(true)}
+            >
+              🤖
             </button>
             <button
               type="button"
@@ -6139,6 +6150,17 @@ export default function App() {
           </button>
         </div>
       )}
+
+      <SmartAssistant
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        state={state}
+        res={res}
+        cat={cat}
+        pjName={pjName}
+        onCopyText={copyText}
+        onToast={toast}
+      />
 
       <div id="toast" className={toastOn ? "on" : ""}>
         {toastMsg}
