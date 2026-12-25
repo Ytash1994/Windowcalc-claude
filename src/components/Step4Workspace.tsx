@@ -38,11 +38,19 @@ const CURRENCY_PRESETS = ["د.أ", "ر.س", "$"];
 
 type SubTab = "specs" | "cutlist" | "pricing";
 
+export interface Step4ExportOptions {
+  cutSel?: Record<string, boolean>;
+  includeSpecs?: boolean;
+  includeCutList?: boolean;
+  includePricing?: boolean;
+}
+
 /** Pure builder shared by Step 4 UI and merged/separate Excel & PDF exporters */
 export function buildStep4ExportData(
   state: AppState,
   res: BuildResult,
-  cat: RuntimeCatalog
+  cat: RuntimeCatalog,
+  opts?: Step4ExportOptions
 ): Step4ExportData {
   const pricing: PricingConfig = {
     ...DEFAULT_PRICING,
@@ -52,7 +60,7 @@ export function buildStep4ExportData(
   let wSqM = 0;
   let gSqM = 0;
 
-  const specs: Step4SpecRow[] = res.data.map((d) => {
+  const allSpecs: Step4SpecRow[] = res.data.map((d) => {
     if (d.L !== null && d.W !== null) {
       const awVal = shownV(state, "AW", d.res["AW"] ?? "", true);
       if (typeof awVal === "number" && awVal > 0) {
@@ -86,6 +94,13 @@ export function buildStep4ExportData(
     };
   });
 
+  const includeSpecs = opts?.includeSpecs !== false;
+  const includeCutList = opts?.includeCutList !== false;
+  const includePricing = opts?.includePricing !== false;
+  const cutSel = opts?.cutSel;
+  const isCutSelected = (id: string) => !cutSel || cutSel[id] !== false;
+
+  const specs = includeSpecs ? allSpecs : [];
   const hasAnySpec = specs.some((s) => Boolean(s.dir || s.color || s.glass || s.note));
   const windowAreaSqM = r6(wSqM);
   const glassAreaSqM = r6(gSqM);
@@ -93,46 +108,52 @@ export function buildStep4ExportData(
   const linearKeys = res.keys.filter((k) => fdim(cat, k) === 1 && k !== "G" && k !== "H");
   const profileGroups: Step4CutGroup[] = [];
 
-  linearKeys.forEach((k) => {
-    const m = new Map<string, Step4CutItem & { valueNum: number }>();
-    res.data.forEach((d) => {
-      const val = shownV(state, k, d.res[k], false);
-      if (typeof val !== "number" || val <= 0) return;
-      const vStr = fmt(val, state.unit);
-      let item = m.get(vStr);
-      if (!item) {
-        item = { valueStr: vStr, valueNum: val, qty: 0, winNums: [] };
-        m.set(vStr, item);
+  if (includeCutList) {
+    linearKeys.forEach((k) => {
+      const label = cat.LABEL[k] || k;
+      if (!isCutSelected(label)) return;
+      const m = new Map<string, Step4CutItem & { valueNum: number }>();
+      res.data.forEach((d) => {
+        const val = shownV(state, k, d.res[k], false);
+        if (typeof val !== "number" || val <= 0) return;
+        const vStr = fmt(val, state.unit);
+        let item = m.get(vStr);
+        if (!item) {
+          item = { valueStr: vStr, valueNum: val, qty: 0, winNums: [] };
+          m.set(vStr, item);
+        }
+        item.qty += d.q;
+        item.winNums.push(d.n);
+      });
+      if (m.size > 0) {
+        const items = [...m.values()]
+          .sort((a, b) => b.valueNum - a.valueNum)
+          .map(({ valueStr, qty, winNums }) => ({ valueStr, qty, winNums }));
+        profileGroups.push({ label, items });
       }
-      item.qty += d.q;
-      item.winNums.push(d.n);
     });
-    if (m.size > 0) {
-      const items = [...m.values()]
-        .sort((a, b) => b.valueNum - a.valueNum)
-        .map(({ valueStr, qty, winNums }) => ({ valueStr, qty, winNums }));
-      profileGroups.push({ label: cat.LABEL[k] || k, items });
-    }
-  });
+  }
 
   const gMap = new Map<string, Step4GlassCutItem>();
-  res.data.forEach((d) => {
-    const gVal = shownV(state, "G", d.res["G"] ?? "", false);
-    const hVal = shownV(state, "H", d.res["H"] ?? "", false);
-    if (typeof gVal !== "number" || typeof hVal !== "number" || gVal <= 0 || hVal <= 0) return;
-    const gStr = fmt(gVal, state.unit);
-    const hStr = fmt(hVal, state.unit);
-    const gType = (d.row.glass || "").trim() || "غير محدد";
-    const mapKey = `${gStr}|${hStr}|${gType}`;
-    let entry = gMap.get(mapKey);
-    if (!entry) {
-      entry = { gStr, hStr, glassType: gType, qty: 0, areaSqM: 0, winNums: [] };
-      gMap.set(mapKey, entry);
-    }
-    entry.qty += d.q;
-    entry.areaSqM = r6(entry.areaSqM + gVal * toMeters * (hVal * toMeters) * d.q);
-    entry.winNums.push(d.n);
-  });
+  if (includeCutList && isCutSelected("__GLASS__")) {
+    res.data.forEach((d) => {
+      const gVal = shownV(state, "G", d.res["G"] ?? "", false);
+      const hVal = shownV(state, "H", d.res["H"] ?? "", false);
+      if (typeof gVal !== "number" || typeof hVal !== "number" || gVal <= 0 || hVal <= 0) return;
+      const gStr = fmt(gVal, state.unit);
+      const hStr = fmt(hVal, state.unit);
+      const gType = (d.row.glass || "").trim() || "غير محدد";
+      const mapKey = `${gStr}|${hStr}|${gType}`;
+      let entry = gMap.get(mapKey);
+      if (!entry) {
+        entry = { gStr, hStr, glassType: gType, qty: 0, areaSqM: 0, winNums: [] };
+        gMap.set(mapKey, entry);
+      }
+      entry.qty += d.q;
+      entry.areaSqM = r6(entry.areaSqM + gVal * toMeters * (hVal * toMeters) * d.q);
+      entry.winNums.push(d.n);
+    });
+  }
 
   const glassList = [...gMap.values()].sort((a, b) => b.qty - a.qty || b.areaSqM - a.areaSqM);
 
@@ -153,6 +174,7 @@ export function buildStep4ExportData(
     hasAnySpec,
     glassList,
     profileGroups,
+    hidePricing: !includePricing,
     pricing: {
       currency: pricing.currency || "د.أ",
       windowAreaSqM,
@@ -176,6 +198,8 @@ interface Step4WorkspaceProps {
   res: BuildResult;
   cat: RuntimeCatalog;
   pjName: string;
+  cutSel: Record<string, boolean>;
+  onChangeCutSel: (next: Record<string, boolean>) => void;
   onUpdateRowSpec: (rowRef: WindowRow, patch: Partial<WindowRow>) => void;
   onApplySpecsToAll: (patch: Partial<WindowRow>) => void;
   onUpdatePricing: (patch: Partial<PricingConfig>) => void;
@@ -188,6 +212,8 @@ export default function Step4Workspace({
   res,
   cat,
   pjName,
+  cutSel,
+  onChangeCutSel,
   onUpdateRowSpec,
   onApplySpecsToAll,
   onUpdatePricing,
@@ -211,6 +237,24 @@ export default function Step4Workspace({
   const s4 = useMemo(() => buildStep4ExportData(state, res, cat), [state, res, cat]);
   const { glassList, profileGroups } = s4;
   const { windowAreaSqM, glassAreaSqM } = s4.pricing;
+
+  const isCutChecked = (id: string) => cutSel[id] !== false;
+  const toggleCutSel = (id: string) =>
+    onChangeCutSel({ ...cutSel, [id]: !isCutChecked(id) });
+
+  const allSectionIds = [
+    ...(glassList.length > 0 ? ["__GLASS__"] : []),
+    ...profileGroups.map((g) => g.label),
+  ];
+  const selectedCutCount = allSectionIds.filter((id) => isCutChecked(id)).length;
+  const allCutsSelected = allSectionIds.length > 0 && selectedCutCount === allSectionIds.length;
+  const toggleAllCutSel = () => {
+    const next: Record<string, boolean> = {};
+    allSectionIds.forEach((id) => {
+      next[id] = !allCutsSelected;
+    });
+    onChangeCutSel(next);
+  };
 
   const money = (v: number) => `${v.toFixed(2)} ${pricing.currency || "د.أ"}`;
 
@@ -551,12 +595,46 @@ export default function Step4Workspace({
         </div>
       )}
 
-      {/* ==================== 2. قائمة التقطيع (مطوية افتراضياً مع سهم فتح/طي) ==================== */}
+      {/* ==================== 2. قائمة التقطيع (مطوية افتراضياً مع اختيار الأقسام) ==================== */}
       {subTab === "cutlist" && (
         <div className="s4w-pane">
           <div className="s4w-actions">
-            <button type="button" className="btn p sm" onClick={() => copyCutListText(false)}>
-              📋 نسخ قائمة التقطيع
+            <button
+              type="button"
+              className="btn p sm"
+              onClick={() => {
+                if (selectedCutCount === 0) {
+                  onToast("حدد قسماً واحداً على الأقل للنسخ");
+                  return;
+                }
+                const filtered = buildStep4ExportData(state, res, cat, { cutSel });
+                const u = UN[state.unit];
+                const lines: string[] = [];
+                lines.push("✂️ قائمة التقطيع المحددة (Cut List)");
+                if (pjName) lines.push(`المشروع: ${pjName}`);
+                lines.push(`النوع: ${state.type} | عدد الشبابيك: ${res.qtotal}`);
+                lines.push("────────────────────");
+                if (filtered.glassList.length > 0) {
+                  lines.push("🪟 الزجاج (طول × عرض):");
+                  filtered.glassList.forEach((g) => {
+                    const typeTxt = g.glassType !== "غير محدد" ? ` [${g.glassType}]` : "";
+                    lines.push(`• ${g.gStr} × ${g.hStr} ${u}${typeTxt} — العدد: ${g.qty} (${g.areaSqM.toFixed(2)} م²) — شبابيك: ${g.winNums.join("، ")}`);
+                  });
+                }
+                if (filtered.profileGroups.length > 0) {
+                  if (filtered.glassList.length > 0) lines.push("");
+                  lines.push("📐 المقاطع المختارة:");
+                  filtered.profileGroups.forEach((grp) => {
+                    lines.push(`▸ ${grp.label}:`);
+                    grp.items.forEach((it) => {
+                      lines.push(`   • ${it.valueStr} ${u} × ${it.qty} (شبابيك: ${it.winNums.join("، ")})`);
+                    });
+                  });
+                }
+                onCopyText(lines.join("\n"), `تم نسخ الأقسام المحددة (${selectedCutCount}) ✓`);
+              }}
+            >
+              📋 نسخ المحدد ({selectedCutCount})
             </button>
             {glassList.length > 0 && (
               <button type="button" className="btn g sm" onClick={() => copyCutListText(true)}>
@@ -566,29 +644,43 @@ export default function Step4Workspace({
           </div>
 
           <div className="s4w-toolbar">
-            <span className="s4w-count">اضغط على أي قسم لمعاينة مقاساته</span>
-            <button type="button" className="s4w-mini-btn" onClick={toggleAllCuts}>
-              {allCutsOpen ? "▲ طي الكل" : "▼ فتح الكل"}
-            </button>
+            <span className="s4w-count">المحدد للتصدير: {selectedCutCount} من {allSectionIds.length}</span>
+            <div className="s4w-tbtns">
+              <button type="button" className="s4w-mini-btn" onClick={toggleAllCutSel}>
+                {allCutsSelected ? "☐ إلغاء الكل" : "☑ تحديد الكل"}
+              </button>
+              <button type="button" className="s4w-mini-btn" onClick={toggleAllCuts}>
+                {allCutsOpen ? "▲ طي الكل" : "▼ فتح الكل"}
+              </button>
+            </div>
           </div>
 
-          {/* قائمة الزجاج المجمّعة — مطوية افتراضياً */}
+          {/* قائمة الزجاج المجمّعة — مطوية افتراضياً مع مربع اختيار */}
           {glassList.length > 0 && (
-            <div className={`card s4w-acc${openCuts["__GLASS__"] ? " open" : ""}`}>
-              <button
-                type="button"
-                className="s4w-acc-btn"
-                aria-expanded={Boolean(openCuts["__GLASS__"])}
-                onClick={() => toggleCut("__GLASS__")}
-              >
-                <span className="s4w-acc-title">
-                  🪟 قائمة طلب الزجاج ({glassAreaSqM.toFixed(2)} م²)
-                </span>
-                <div className="s4w-wrow-right">
-                  <span className="s4w-pill">{glassList.length} مقاس</span>
-                  <span className="s4w-arrow">{openCuts["__GLASS__"] ? "▲" : "▼"}</span>
-                </div>
-              </button>
+            <div className={`card s4w-acc${openCuts["__GLASS__"] ? " open" : ""}${!isCutChecked("__GLASS__") ? " off" : ""}`}>
+              <div className="s4w-acc-row">
+                <input
+                  type="checkbox"
+                  className="s4w-chk"
+                  checked={isCutChecked("__GLASS__")}
+                  aria-label="تضمين قائمة طلب الزجاج"
+                  onChange={() => toggleCutSel("__GLASS__")}
+                />
+                <button
+                  type="button"
+                  className="s4w-acc-btn"
+                  aria-expanded={Boolean(openCuts["__GLASS__"])}
+                  onClick={() => toggleCut("__GLASS__")}
+                >
+                  <span className="s4w-acc-title">
+                    🪟 قائمة طلب الزجاج ({glassAreaSqM.toFixed(2)} م²)
+                  </span>
+                  <div className="s4w-wrow-right">
+                    <span className="s4w-pill">{glassList.length} مقاس</span>
+                    <span className="s4w-arrow">{openCuts["__GLASS__"] ? "▲" : "▼"}</span>
+                  </div>
+                </button>
+              </div>
               {openCuts["__GLASS__"] && (
                 <div className="s4w-acc-body">
                   <div className="s4w-table-wrap">
@@ -647,24 +739,34 @@ export default function Step4Workspace({
             </div>
           )}
 
-          {/* بطاقات المقاطع — مطوية افتراضياً */}
+          {/* بطاقات المقاطع — مطوية افتراضياً مع مربع اختيار لكل مقطع */}
           {visibleGroups.map((grp) => {
             const isOpen = Boolean(openCuts[grp.label]);
+            const isSel = isCutChecked(grp.label);
             const totalPieces = grp.items.reduce((a, it) => a + it.qty, 0);
             return (
-              <div key={grp.label} className={`card s4w-acc${isOpen ? " open" : ""}`}>
-                <button
-                  type="button"
-                  className="s4w-acc-btn"
-                  aria-expanded={isOpen}
-                  onClick={() => toggleCut(grp.label)}
-                >
-                  <span className="s4w-acc-title">📐 {grp.label}</span>
-                  <div className="s4w-wrow-right">
-                    <span className="s4w-pill">× {totalPieces}</span>
-                    <span className="s4w-arrow">{isOpen ? "▲" : "▼"}</span>
-                  </div>
-                </button>
+              <div key={grp.label} className={`card s4w-acc${isOpen ? " open" : ""}${!isSel ? " off" : ""}`}>
+                <div className="s4w-acc-row">
+                  <input
+                    type="checkbox"
+                    className="s4w-chk"
+                    checked={isSel}
+                    aria-label={`تضمين ${grp.label}`}
+                    onChange={() => toggleCutSel(grp.label)}
+                  />
+                  <button
+                    type="button"
+                    className="s4w-acc-btn"
+                    aria-expanded={isOpen}
+                    onClick={() => toggleCut(grp.label)}
+                  >
+                    <span className="s4w-acc-title">📐 {grp.label}</span>
+                    <div className="s4w-wrow-right">
+                      <span className="s4w-pill">× {totalPieces}</span>
+                      <span className="s4w-arrow">{isOpen ? "▲" : "▼"}</span>
+                    </div>
+                  </button>
+                </div>
                 {isOpen && (
                   <div className="s4w-acc-body">
                     <div className="s4w-table-wrap">

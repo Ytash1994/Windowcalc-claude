@@ -887,25 +887,27 @@ export async function buildPdf(
       );
     }
 
-    const p = s4.pricing;
-    const priceRows: string[][] = [
-      [`إجمالي مساحة الشبابيك (${p.totalWindows} شباك)`, `${p.windowAreaSqM.toFixed(2)} م²`],
-    ];
-    if (p.windowRate > 0) {
-      priceRows.push([`تكلفة الشبابيك (${p.windowRate} ${p.currency}/م²)`, `${p.winSubtotal.toFixed(2)} ${p.currency}`]);
+    if (!s4.hidePricing) {
+      const p = s4.pricing;
+      const priceRows: string[][] = [
+        [`إجمالي مساحة الشبابيك (${p.totalWindows} شباك)`, `${p.windowAreaSqM.toFixed(2)} م²`],
+      ];
+      if (p.windowRate > 0) {
+        priceRows.push([`تكلفة الشبابيك (${p.windowRate} ${p.currency}/م²)`, `${p.winSubtotal.toFixed(2)} ${p.currency}`]);
+      }
+      priceRows.push(["إجمالي مساحة الزجاج", `${p.glassAreaSqM.toFixed(2)} م²`]);
+      if (p.glassRate > 0) {
+        priceRows.push([`تكلفة الزجاج (${p.glassRate} ${p.currency}/م²)`, `${p.glassSubtotal.toFixed(2)} ${p.currency}`]);
+      }
+      if (p.installCost > 0) {
+        priceRows.push(["تركيب وإضافات", `${p.installCost.toFixed(2)} ${p.currency}`]);
+      }
+      if (p.discountAmt > 0) {
+        priceRows.push([`خصم (${p.discountPct}%)`, `− ${p.discountAmt.toFixed(2)} ${p.currency}`]);
+      }
+      priceRows.push(["الإجمالي النهائي للعرض", `${p.grandTotal.toFixed(2)} ${p.currency}`]);
+      drawSimpleSection("ملخص التسعير وعرض السعر", GREEN_BG, GREEN_BD, GREEN_TX, ["البند", "القيمة"], [3.2, 2.4], priceRows, 23);
     }
-    priceRows.push(["إجمالي مساحة الزجاج", `${p.glassAreaSqM.toFixed(2)} م²`]);
-    if (p.glassRate > 0) {
-      priceRows.push([`تكلفة الزجاج (${p.glassRate} ${p.currency}/م²)`, `${p.glassSubtotal.toFixed(2)} ${p.currency}`]);
-    }
-    if (p.installCost > 0) {
-      priceRows.push(["تركيب وإضافات", `${p.installCost.toFixed(2)} ${p.currency}`]);
-    }
-    if (p.discountAmt > 0) {
-      priceRows.push([`خصم (${p.discountPct}%)`, `− ${p.discountAmt.toFixed(2)} ${p.currency}`]);
-    }
-    priceRows.push(["الإجمالي النهائي للعرض", `${p.grandTotal.toFixed(2)} ${p.currency}`]);
-    drawSimpleSection("ملخص التسعير وعرض السعر", GREEN_BG, GREEN_BD, GREEN_TX, ["البند", "القيمة"], [3.2, 2.4], priceRows, 23);
   }
 
   // Stamp total page count on every page

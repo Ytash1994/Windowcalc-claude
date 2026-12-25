@@ -560,29 +560,31 @@ export function buildXlsx(info: XlsxExportInfo): Blob {
     }
 
     // 4. ملخص التسعير وعرض السعر
-    const p = s4.pricing;
-    mgFull(addRow(["ملخص التسعير وعرض السعر"], secGreen, 25));
-    addRow(["البند", "القيمة"], [hdr, hdr, hdr, hdr, hdr, hdr, hdr, hdr], 24);
-    const addPriceRow = (lbl: string, val: string, style = cel) => {
-      const r = addRow([lbl, val], [celB, style, style, style, style, style, style, style], 22);
-      mgs.push(`B${r}:${colName(NC - 1)}${r}`);
-    };
-    addPriceRow(`إجمالي مساحة الشبابيك (${p.totalWindows} شباك)`, `${p.windowAreaSqM.toFixed(2)} م²`);
-    if (p.windowRate > 0) {
-      addPriceRow(`تكلفة الشبابيك (${p.windowRate} ${p.currency}/م²)`, `${p.winSubtotal.toFixed(2)} ${p.currency}`);
+    if (!s4.hidePricing) {
+      const p = s4.pricing;
+      mgFull(addRow(["ملخص التسعير وعرض السعر"], secGreen, 25));
+      addRow(["البند", "القيمة"], [hdr, hdr, hdr, hdr, hdr, hdr, hdr, hdr], 24);
+      const addPriceRow = (lbl: string, val: string, style = cel) => {
+        const r = addRow([lbl, val], [celB, style, style, style, style, style, style, style], 22);
+        mgs.push(`B${r}:${colName(NC - 1)}${r}`);
+      };
+      addPriceRow(`إجمالي مساحة الشبابيك (${p.totalWindows} شباك)`, `${p.windowAreaSqM.toFixed(2)} م²`);
+      if (p.windowRate > 0) {
+        addPriceRow(`تكلفة الشبابيك (${p.windowRate} ${p.currency}/م²)`, `${p.winSubtotal.toFixed(2)} ${p.currency}`);
+      }
+      addPriceRow("إجمالي مساحة الزجاج", `${p.glassAreaSqM.toFixed(2)} م²`);
+      if (p.glassRate > 0) {
+        addPriceRow(`تكلفة الزجاج (${p.glassRate} ${p.currency}/م²)`, `${p.glassSubtotal.toFixed(2)} ${p.currency}`);
+      }
+      if (p.installCost > 0) {
+        addPriceRow("تركيب وإضافات", `${p.installCost.toFixed(2)} ${p.currency}`);
+      }
+      if (p.discountAmt > 0) {
+        addPriceRow(`خصم (${p.discountPct}%)`, `− ${p.discountAmt.toFixed(2)} ${p.currency}`);
+      }
+      const tr = addRow(["الإجمالي النهائي للعرض", `${p.grandTotal.toFixed(2)} ${p.currency}`], totS, 28);
+      mgs.push(`B${tr}:${colName(NC - 1)}${tr}`);
     }
-    addPriceRow("إجمالي مساحة الزجاج", `${p.glassAreaSqM.toFixed(2)} م²`);
-    if (p.glassRate > 0) {
-      addPriceRow(`تكلفة الزجاج (${p.glassRate} ${p.currency}/م²)`, `${p.glassSubtotal.toFixed(2)} ${p.currency}`);
-    }
-    if (p.installCost > 0) {
-      addPriceRow("تركيب وإضافات", `${p.installCost.toFixed(2)} ${p.currency}`);
-    }
-    if (p.discountAmt > 0) {
-      addPriceRow(`خصم (${p.discountPct}%)`, `− ${p.discountAmt.toFixed(2)} ${p.currency}`);
-    }
-    const tr = addRow(["الإجمالي النهائي للعرض", `${p.grandTotal.toFixed(2)} ${p.currency}`], totS, 28);
-    mgs.push(`B${tr}:${colName(NC - 1)}${tr}`);
 
     addRow([], 0, 10);
     const sigR = addRow([SIG_NAME, "", "", "", `\u2066${SIG_PHONE}\u2069`], secGold, 25);

@@ -3165,6 +3165,56 @@ html[data-pal="flame"][data-theme] {
 }
 .s4w-tabs {
   margin: 10px 0 14px;
+  flex-wrap: nowrap !important;
+}
+.s4w-tabs button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: 6px !important;
+  font-size: calc(13.5px * var(--fscale)) !important;
+  white-space: nowrap;
+}
+.s4w-chk {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--pri);
+  cursor: pointer;
+  flex: none;
+}
+.s4w-acc-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline-start: 12px;
+}
+.s4w-acc-row .s4w-acc-btn {
+  padding-inline-start: 4px;
+}
+.s4w-acc.off {
+  opacity: 0.52;
+}
+.s4w-tbtns {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.s4w-sel-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--bg);
+  border: 1px solid var(--bd);
+}
+.s4w-sel-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(13.5px * var(--fscale));
+  font-weight: 700;
+  cursor: pointer;
 }
 .s4w-pane {
   display: flex;

@@ -211,5 +211,6 @@ export interface Step4ExportData {
   glassList: Step4GlassCutItem[];
   profileGroups: Step4CutGroup[];
   pricing: Step4PricingExport;
+  hidePricing?: boolean;
 }
 
