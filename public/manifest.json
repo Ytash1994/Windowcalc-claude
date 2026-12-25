@@ -1,0 +1,20 @@
+{
+  "name": "حاسبة القياسات",
+  "short_name": "حاسبة القياسات",
+  "description": "حاسبة قياسات الشبابيك والواجهات — التقطيع، القضبان، الإكسسوارات، التسعير، وتصدير Excel وPDF",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b111f",
+  "theme_color": "#0b111f",
+  "icons": [
+    {
+      "src": "./app-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

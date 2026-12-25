@@ -61,6 +61,7 @@ import type { XlsxSettingsConfig } from "./export/xlsx";
 import { parseImportedWorkbook, readXlsxSheets } from "./export/xlsxImport";
 import type { ParsedWorkbook } from "./export/xlsxImport";
 import { buildPdf } from "./export/pdf";
+import { buildLabelsPdf } from "./export/labelsPdf";
 import type {
   AppState,
   PendingMode,
@@ -4922,6 +4923,26 @@ export default function App() {
                 ...prev,
                 pricing: { ...DEFAULT_PRICING, ...(prev.pricing || {}), ...patch },
               }));
+            }}
+            onExportLabelsPdf={async (mode) => {
+              if (!res.data.length) {
+                toast("لا توجد شبابيك لطباعة ملصقاتها");
+                return;
+              }
+              toast("جارٍ تجهيز ملصقات الشبابيك PDF…", 1800);
+              try {
+                const s4 = buildStep4ExportData(state, res, cat);
+                const blob = await buildLabelsPdf({
+                  project: pjName,
+                  type: res.type,
+                  unitLabel: s4.unitLabel,
+                  date: dstr(),
+                  specs: s4.specs,
+                });
+                await saveBlob(blob, `${fnBase()}_ملصقات.pdf`, "application/pdf", mode, fnBase());
+              } catch {
+                toast("تعذّر إنشاء ملف الملصقات");
+              }
             }}
             onCopyText={copyText}
             onToast={toast}
