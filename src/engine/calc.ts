@@ -761,7 +761,7 @@ export function buildResults(state: AppState, negSet?: WeakSet<WindowRow>): Buil
   const adjTxt: string[] = [];
   let bad: string | null = null;
 
-  keys.forEach((k) => {
+  t.fields.forEach((k) => {
     const a = num(state.inc[k]);
     const b = num(state.dec[k]);
     if (

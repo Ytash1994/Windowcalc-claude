@@ -607,7 +607,8 @@ export async function buildPdf(
     }
 
     const fw = W - 2 * M;
-    const atColsRatio = [2.6, 1.5, 1.5];
+    const showSqMCol = info.areaUnitLabel !== "م²";
+    const atColsRatio = showSqMCol ? [2.6, 1.5, 1.5] : [3.2, 2.4];
     const atSum = atColsRatio.reduce((a, b) => a + b, 0);
     let ax = W - M;
     const ac = atColsRatio.map((r) => {
@@ -630,7 +631,9 @@ export async function buildPdf(
         GREEN_TX,
         H
       );
-      const heads = ["البند", `المساحة (${info.areaUnitLabel || ""})`, "المساحة (م²)"];
+      const heads = showSqMCol
+        ? ["البند", `المساحة (${info.areaUnitLabel || ""})`, "المساحة (م²)"]
+        : ["البند", "المساحة (م²)"];
       heads.forEach((t, i) => {
         drawRectTop(p, ac[i].l, y0 + 24, ac[i].pw, 22, FX_HEAD_BG, MUTED, 1, H);
         drawCellText(p, t, ac[i].cx, y0 + 24, 22, ac[i].pw - 6, fBold, 10, INK, H);
@@ -645,7 +648,9 @@ export async function buildPdf(
         curY = drawAreaHeader(curPage, TY, true);
       }
       const bg = idx % 2 ? EVEN_BG : WHITE;
-      const vals = [item.label, item.totalInUnit.toFixed(3), item.totalSqM.toFixed(3)];
+      const vals = showSqMCol
+        ? [item.label, item.totalInUnit.toFixed(3), item.totalSqM.toFixed(3)]
+        : [item.label, item.totalSqM.toFixed(3)];
       vals.forEach((val, ci) => {
         drawRectTop(curPage, ac[ci].l, curY, ac[ci].pw, AT_ROW_H, bg, BORDER_GRAY, 0.6, H);
         drawCellText(curPage, val, ac[ci].cx, curY, AT_ROW_H, ac[ci].pw - 6, fBold, 10, INK, H, 1);
@@ -657,7 +662,7 @@ export async function buildPdf(
   // Duplicate Summary Table
   const dupL = info.dup || [];
   if (dupL.length > 0) {
-    const SR = 21;
+    const SR = 24;
     const minNeeded = 14 + 24 + 22 + Math.min(dupL.length, 2) * SR;
     if (curY + minNeeded > CONTENT_BOTTOM) {
       curPage = addNewPage();
@@ -715,10 +720,10 @@ export async function buildPdf(
           SR,
           dc[ci].pw - 8,
           ci < 3 ? fBold : fReg,
-          ci === 3 ? 9.2 : 10.5,
+          ci === 3 ? 9 : 10.5,
           INK,
           H,
-          1
+          ci === 3 ? 2 : 1
         );
       });
       curY += SR;

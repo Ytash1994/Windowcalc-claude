@@ -307,11 +307,15 @@ export async function readXlsxSheets(buf: ArrayBuffer): Promise<ParsedSheet[]> {
   if (!wbXml) throw new Error("wb");
   const parser = new DOMParser();
   const doc = (xml: string) => parser.parseFromString(xml, "application/xml");
+  const byTag = (root: Document | Element, tag: string): Element[] => {
+    const nsList = root.getElementsByTagNameNS("*", tag);
+    return nsList.length ? Array.from(nsList) : Array.from(root.getElementsByTagName(tag));
+  };
 
   const rels: Record<string, string> = {};
   const relsXml = findFile("xl/_rels/workbook.xml.rels");
   if (relsXml) {
-    Array.from(doc(relsXml).getElementsByTagName("Relationship")).forEach((r) => {
+    byTag(doc(relsXml), "Relationship").forEach((r) => {
       const id = r.getAttribute("Id");
       const target = r.getAttribute("Target");
       if (id && target) rels[id] = target;
@@ -321,9 +325,9 @@ export async function readXlsxSheets(buf: ArrayBuffer): Promise<ParsedSheet[]> {
   const ss: string[] = [];
   const ssXml = findFile("xl/sharedStrings.xml");
   if (ssXml) {
-    Array.from(doc(ssXml).getElementsByTagName("si")).forEach((si) => {
+    byTag(doc(ssXml), "si").forEach((si) => {
       ss.push(
-        Array.from(si.getElementsByTagName("t"))
+        byTag(si, "t")
           .map((t) => t.textContent || "")
           .join("")
       );
@@ -332,7 +336,7 @@ export async function readXlsxSheets(buf: ArrayBuffer): Promise<ParsedSheet[]> {
 
   const sheets: ParsedSheet[] = [];
   let idx = 0;
-  for (const sh of Array.from(doc(wbXml).getElementsByTagName("sheet"))) {
+  for (const sh of byTag(doc(wbXml), "sheet")) {
     idx++;
     const rid =
       sh.getAttribute("r:id") ||
@@ -344,20 +348,20 @@ export async function readXlsxSheets(buf: ArrayBuffer): Promise<ParsedSheet[]> {
     if (!sheetXml) continue;
 
     const rows: (string | number)[][] = [];
-    Array.from(doc(sheetXml).getElementsByTagName("row")).forEach((rw) => {
+    byTag(doc(sheetXml), "row").forEach((rw) => {
       const ri = (Number(rw.getAttribute("r")) || rows.length + 1) - 1;
       if (ri < 0 || ri > 20000) return;
       const arr = (rows[ri] = rows[ri] || []);
-      Array.from(rw.getElementsByTagName("c")).forEach((c) => {
+      byTag(rw, "c").forEach((c) => {
         const ci = colIdx(c.getAttribute("r") || "A1");
         if (ci < 0 || ci > 200) return;
         const t = c.getAttribute("t");
-        const vEl = c.getElementsByTagName("v")[0];
+        const vEl = byTag(c, "v")[0];
         let val: string | number = "";
         if (t === "s") {
           val = vEl ? ss[Number(vEl.textContent)] ?? "" : "";
         } else if (t === "inlineStr") {
-          val = Array.from(c.getElementsByTagName("t"))
+          val = byTag(c, "t")
             .map((q) => q.textContent || "")
             .join("");
         } else if (t === "str" || t === "e" || t === "b") {

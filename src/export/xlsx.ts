@@ -302,7 +302,7 @@ export function buildXlsx(info: XlsxExportInfo): Blob {
   });
 
   let c = 3;
-  const colMeta: { hue: number; single: boolean; subLen: number }[] = [];
+  const colMeta: { hue: number; single: boolean; subLen: number; isName: boolean }[] = [];
   S.forEach((u) => {
     const hb = hslHex(u.hue, 70, 82);
     const bc = hslHex(u.hue, 50, 38);
@@ -320,7 +320,12 @@ export function buildXlsx(info: XlsxExportInfo): Blob {
       merges.push(`${colName(c)}3:${colName(c)}4`);
     }
     for (let i = 0; i < n; i++) {
-      colMeta.push({ hue: u.hue, single: !u.group, subLen: u.group ? (u.subs[i] || "").length : (u.label || "").length });
+      colMeta.push({
+        hue: u.hue,
+        single: !u.group,
+        subLen: u.group ? (u.subs[i] || "").length : (u.label || "").length,
+        isName: !u.group && u.label === "الاسم",
+      });
     }
     c += n;
   });
@@ -329,18 +334,18 @@ export function buildXlsx(info: XlsxExportInfo): Blob {
     const r = HR + 1 + ri;
     const even = ri % 2 === 1;
     row.forEach((v, ci) => {
-      const nVal = v !== "" && !isNaN(Number(v)) ? Number(v) : v;
+      const m = ci >= 3 ? colMeta[ci - 3] : null;
+      const nVal = !m?.isName && v !== "" && !isNaN(Number(v)) ? Number(v) : v;
       if (ci < 3) {
         put(r, ci, nVal, st({ b: 1, f: even ? "FFF3F4F6" : "FFFFFFFF", bc: "FFB8C0C8" }));
       } else {
-        const m = colMeta[ci - 3];
         put(
           r,
           ci,
           nVal,
           st({
-            f: hslHex(m.hue, even ? 75 : 85, even ? 90 : 95),
-            bc: hslHex(m.hue, 35, 68),
+            f: hslHex(m!.hue, even ? 75 : 85, even ? 90 : 95),
+            bc: hslHex(m!.hue, 35, 68),
           })
         );
       }
@@ -354,19 +359,20 @@ export function buildXlsx(info: XlsxExportInfo): Blob {
     const at = st({ b: 1, sz: 12, fc: "FF0F5132", f: "FFD1E7DD", bw: "medium", bc: "FF198754" });
     const ah = st({ b: 1, f: "FFE5E7EB", bw: "medium", bc: GRAY });
     const ac = st({ b: 1, f: "FFFFFFFF", bc: "FFB8C0C8" });
+    const showSqMCol = ncols > 2 && info.areaUnitLabel !== "م²";
     for (let col = 0; col < ncols; col++) {
       put(nextRow, col, col === 0 ? "ملخص إجمالي المساحات (لطلب المواد)" : "", at);
     }
     merges.push(`A${nextRow}:${colName(ncols - 1)}${nextRow}`);
     nextRow++;
     put(nextRow, 0, "البند", ah);
-    put(nextRow, 1, `المساحة (${info.areaUnitLabel || ""})`, ah);
-    if (ncols > 2) put(nextRow, 2, "المساحة (م²)", ah);
+    put(nextRow, 1, `المساحة (${info.areaUnitLabel || "م²"})`, ah);
+    if (showSqMCol) put(nextRow, 2, "المساحة (م²)", ah);
     nextRow++;
     info.areaTotals.forEach((item) => {
       put(nextRow, 0, item.label, ac);
       put(nextRow, 1, Number(item.totalInUnit.toFixed(3)), ac);
-      if (ncols > 2) put(nextRow, 2, Number(item.totalSqM.toFixed(3)), ac);
+      if (showSqMCol) put(nextRow, 2, Number(item.totalSqM.toFixed(3)), ac);
       nextRow++;
     });
     nextRow++;

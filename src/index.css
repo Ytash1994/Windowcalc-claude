@@ -263,7 +263,7 @@ button {
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding: 12px 2px 2px;
+  padding: 12px 8px 2px;
   margin-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, .22);
   scrollbar-width: none;
@@ -2447,7 +2447,7 @@ body.is-dragging {
 #toast {
   position: fixed;
   inset-inline: 16px;
-  top: calc(12px + env(safe-area-inset-top, 0px));
+  top: calc(64px + env(safe-area-inset-top, 0px));
   z-index: 90;
   background: #1d2733;
   color: #fff;
@@ -2467,6 +2467,11 @@ body.is-dragging {
 }
 
 /* ====== responsive & wide table ====== */
+@media (max-width: 420px) {
+  #steps { gap: 5px; }
+  #steps button { gap: 4px; padding: 7px 4px; font-size: calc(13.5px * var(--fscale)); }
+  #steps button i { width: 21px; height: 21px; font-size: 12px; }
+}
 @media (max-width: 380px) {
   main { padding: 12px 10px; }
   .wr { gap: 6px; }

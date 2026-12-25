@@ -1184,6 +1184,7 @@ export default function App() {
   const handleUnitChange = (nu: UnitCode) => {
     if (nu === state.unit) return;
     const k = UF[state.unit] / UF[nu];
+    const scaleNum = (n: number, dim = 1) => Math.round(n * Math.pow(k, dim) * 1e6) / 1e6;
     const cv = (v: string, dim = 1) => {
       const n = num(v);
       return n === null || isNaN(n) ? v : fmt6(n * Math.pow(k, dim));
@@ -1198,12 +1199,31 @@ export default function App() {
       Object.keys(prev.dec).forEach((x) => {
         nextDec[x] = cv(prev.dec[x], fdim(cat, x));
       });
+      const nextGr =
+        prev.gr && +prev.gr.s > 0
+          ? { ...prev.gr, s: scaleNum(+prev.gr.s, 1) }
+          : prev.gr;
+      const nextRnd: typeof prev.rnd = {};
+      Object.keys(prev.rnd || {}).forEach((tp) => {
+        const map = prev.rnd[tp];
+        if (!map) return;
+        nextRnd[tp] = {};
+        Object.keys(map).forEach((fk) => {
+          const cfg = map[fk];
+          nextRnd[tp][fk] =
+            cfg && +cfg.s > 0
+              ? { ...cfg, s: scaleNum(+cfg.s, fdim(cat, fk)) }
+              : cfg;
+        });
+      });
       return {
         ...prev,
         unit: nu,
         rows: prev.rows.map((r) => ({ ...r, L: cv(r.L, 1), W: cv(r.W, 1) })),
         inc: nextInc,
         dec: nextDec,
+        gr: nextGr,
+        rnd: nextRnd,
       };
     });
     toast(`الوحدة الآن: ${UN[nu]}${hadAny ? " — حُوّلت القياسات المدخلة تلقائياً" : ""}`);
@@ -3255,6 +3275,7 @@ export default function App() {
                       type="button"
                       className={`tcard${n === state.type ? " sel" : ""}`}
                       onClick={() => {
+                        setNegHighlightedRows(new WeakSet());
                         setState((prev) => ({ ...prev, type: n }));
                         setRelFor(null);
                         setOpenK(null);
@@ -3457,10 +3478,12 @@ export default function App() {
                   📊 استيراد من Excel
                 </button>
               </div>
-              {typeof window !== "undefined" && window.location.protocol.startsWith("http") && (
+              {typeof window !== "undefined" &&
+                window.location.protocol.startsWith("http") &&
+                !(window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() && (
                 <div className="row">
                   <a
-                    href="/window-calc.html"
+                    href="./index.html"
                     download="حاسبة_القياسات.html"
                     className="btn p sm"
                     style={{ width: "100%", textDecoration: "none" }}
@@ -5159,6 +5182,7 @@ export default function App() {
               className="btn w"
               onClick={() => {
                 if (!res.table.length) return;
+                setSaveOpen(false);
                 const csv =
                   "\uFEFF" +
                   getTabLines()
