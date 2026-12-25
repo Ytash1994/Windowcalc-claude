@@ -3,6 +3,7 @@ import { UN } from "../engine/calc";
 import type { UnitCode, WindowRow } from "../types";
 import { capturePhotoWithNativeCamera, getNativeMediaPlugin } from "../utils/nativeMedia";
 import {
+  computePendingFlag,
   parseOcrMeasurements,
   runOcrOnImage,
   type OcrParsedRow,
@@ -120,7 +121,14 @@ export default function OcrImportModal({
 
   const handleSwapAllLW = () => {
     setPairOrder((prev) => (prev === "LW" ? "WL" : "LW"));
-    setRows((prev) => prev.map((r) => ({ ...r, L: r.W, W: r.L })));
+    setRows((prev) =>
+      prev.map((r) => ({
+        ...r,
+        L: r.W,
+        W: r.L,
+        p: computePendingFlag(r.W, r.L),
+      }))
+    );
     onToast("تم عكس الطول والعرض لجميع النتائج ⇄");
   };
 
@@ -136,7 +144,13 @@ export default function OcrImportModal({
   };
 
   const updateRow = (id: string, patch: Partial<OcrParsedRow>) => {
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+    setRows((prev) =>
+      prev.map((r) => {
+        if (r.id !== id) return r;
+        const next = { ...r, ...patch };
+        return { ...next, p: computePendingFlag(next.L, next.W) };
+      })
+    );
   };
 
   const removeRow = (id: string) => {
@@ -152,25 +166,32 @@ export default function OcrImportModal({
         L: "",
         W: "",
         qty: 1,
+        p: "B",
         selected: true,
         rawLine: "",
       },
     ]);
   };
 
-  const selectedRows = rows.filter((r) => r.selected && r.L.trim() && r.W.trim());
+  const selectedRows = rows.filter((r) => r.selected);
 
   const handleConfirm = (replace: boolean) => {
     if (!selectedRows.length) {
-      onToast("اختر شباكاً واحداً على الأقل به طول وعرض");
+      onToast("اختر شباكاً واحداً على الأقل للإضافة");
       return;
     }
-    const out: WindowRow[] = selectedRows.map((r) => ({
-      n: r.name.trim(),
-      L: r.L.trim(),
-      W: r.W.trim(),
-      q: r.qty > 1 ? String(r.qty) : undefined,
-    }));
+    const out: WindowRow[] = selectedRows.map((r) => {
+      const lTrim = r.L.trim();
+      const wTrim = r.W.trim();
+      const pending = computePendingFlag(lTrim, wTrim);
+      return {
+        n: r.name.trim(),
+        L: lTrim,
+        W: wTrim,
+        q: r.qty > 1 ? String(r.qty) : undefined,
+        ...(pending ? { p: pending } : {}),
+      };
+    });
     onApplyRows(out, replace);
     onClose();
   };
@@ -350,6 +371,7 @@ export default function OcrImportModal({
                           type="text"
                           inputMode="decimal"
                           className="ocr-in ocr-num"
+                          placeholder="غير جاهز"
                           value={r.L}
                           onChange={(e) => updateRow(r.id, { L: e.target.value })}
                         />
@@ -359,6 +381,7 @@ export default function OcrImportModal({
                           type="text"
                           inputMode="decimal"
                           className="ocr-in ocr-num"
+                          placeholder="غير جاهز"
                           value={r.W}
                           onChange={(e) => updateRow(r.id, { W: e.target.value })}
                         />
