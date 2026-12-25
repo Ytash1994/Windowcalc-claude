@@ -4,6 +4,9 @@ import Splash from "./components/Splash";
 import Step4Workspace, { DEFAULT_PRICING, buildStep4ExportData } from "./components/Step4Workspace";
 import SmartAssistant from "./components/SmartAssistant";
 import RobotIcon3D from "./components/RobotIcon3D";
+import SaveExportModal from "./components/SaveExportModal";
+import ExcelImportModal from "./components/ExcelImportModal";
+import AppDialogs from "./components/AppDialogs";
 import {
   AR_DIGITS,
   BASE_REL,
@@ -72,345 +75,20 @@ import type {
   WindowRow,
 } from "./types";
 
-const PALS: [string, string, string][] = [
-  ["mouse", "جرافيت", "#66708a"],
-  ["amoled", "AMOLED أسود", "#000000"],
-  ["sunlit", "نهاري (تحت الشمس)", "#0b4fa8"],
-  ["titanium", "تيتانيوم ونحاس", "#D97745"],
-  ["crimson", "عنّابي ياقوتي", "#9F1239"],
-  ["blue", "أزرق", "#0f6fd6"],
-  ["navy", "كحلي ملكي", "#1e3a8a"],
-  ["emerald", "زمردي", "#047857"],
-  ["slate", "فحمي وذهبي", "#2b3440"],
-  ["indigo", "نيلي", "#5a49d8"],
-  ["coffee", "قهوة", "#8a5a3b"],
-  ["cyan", "سماوي نيون", "#22E5FF"],
-  ["violet", "بنفسجي نيون", "#B28DFF"],
-  ["flame", "برتقالي ناري", "#FF6B3D"],
-];
-
-const LEGACY_PAL_MAP: Record<string, string> = {
-  bolt: "blue",
-  teal: "emerald",
-  forest: "emerald",
-  steel: "navy",
-  lime: "cyan",
-  mint: "cyan",
-  neon: "cyan",
-  gold: "slate",
-  amber: "flame",
-};
-
-const DARK_ONLY_PALS = new Set(["mouse", "amoled", "cyan", "violet", "flame"]);
-
-const FONT_LEVELS: { level: number; scale: number; label: string }[] = [
-  { level: 1, scale: 0.88, label: "صغير" },
-  { level: 2, scale: 1, label: "عادي" },
-  { level: 3, scale: 1.12, label: "كبير" },
-  { level: 4, scale: 1.24, label: "كبير جداً" },
-  { level: 5, scale: 1.36, label: "الأكبر" },
-];
-
-const SNAP_KEYS = [
-  "sel",
-  "inc",
-  "dec",
-  "rel",
-  "rnd",
-  "gr",
-  "custom",
-  "cn",
-  "utypes",
-  "layout",
-  "cascade",
-] as const;
-
-function TypeIcon({ iconKey }: { iconKey: "a" | "b" | "c" | "d" | "e" }) {
-  if (iconKey === "a") {
-    return (
-      <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="6" y="7" width="52" height="11" rx="2" />
-        <path d="M14 12.5h36" />
-        <rect x="6" y="18" width="52" height="39" rx="3" />
-        <path d="M23 18v39M41 18v39" />
-        <path d="M12 37h5M29 37h6M47 37h5" />
-      </svg>
-    );
-  }
-  if (iconKey === "b") {
-    return (
-      <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="4" y="14" width="56" height="38" rx="3" />
-        <path d="M32 14v38" />
-        <path d="M12 33h10M18 28l-6 5 6 5M52 33H42M46 28l6 5-6 5" />
-      </svg>
-    );
-  }
-  if (iconKey === "c") {
-    return (
-      <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="6" y="8" width="52" height="12" rx="2" />
-        <path d="M14 14h36" />
-        <rect x="6" y="20" width="52" height="36" rx="3" />
-        <path d="M32 20v36" />
-        <path d="M16 40h8M40 40h8" />
-      </svg>
-    );
-  }
-  if (iconKey === "d") {
-    return (
-      <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="6" y="12" width="52" height="40" rx="3" />
-        <path d="M23 12v40M41 12v40" />
-        <path d="M12 32h5M29 32h6M47 32h5" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="8" y="9" width="48" height="46" rx="3" />
-      <path d="M20 32h24M32 20v24" />
-    </svg>
-  );
-}
-
-function withTrailingEmpty(rows: WindowRow[]): WindowRow[] {
-  const r = rows[rows.length - 1];
-  if (!r || r.L || r.W || r.p) return [...rows, { n: "", L: "", W: "" }];
-  return rows;
-}
-
-function hydrateState(rawObj: unknown): AppState {
-  const s = createDefaultState();
-  if (rawObj && typeof rawObj === "object" && !Array.isArray(rawObj)) {
-    const o = rawObj as Record<string, unknown>;
-    if (Array.isArray(o.utypes)) {
-      s.utypes = o.utypes
-        .filter((u): u is { name: string } => Boolean(u && typeof u === "object" && typeof (u as { name?: unknown }).name === "string"))
-        .map((u) => ({ name: clean(u.name).trim() }))
-        .filter((u) => u.name && !BUILTIN_TYPE_NAMES.includes(u.name));
-    }
-    if (typeof o.type === "string" && (DEF_TYPE_DEFS[o.type] || s.utypes.some((u) => u.name === o.type))) {
-      s.type = o.type;
-    }
-    if (Array.isArray(o.rows)) {
-      const rr = o.rows
-        .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
-        .slice(0, 300)
-        .map((r) => ({
-          n: clean(String(r.n || "")).slice(0, 60),
-          L: String(r.L == null ? "" : r.L).slice(0, 20),
-          W: String(r.W == null ? "" : r.W).slice(0, 20),
-          p: (["L", "W", "B"].includes(String(r.p)) ? String(r.p) : "") as PendingMode,
-          q: String(r.q == null ? "" : r.q).replace(/[^0-9]/g, "").slice(0, 4),
-          dir: r.dir ? clean(String(r.dir)).slice(0, 40) : undefined,
-          color: r.color ? clean(String(r.color)).slice(0, 40) : undefined,
-          glass: r.glass ? clean(String(r.glass)).slice(0, 40) : undefined,
-          note: r.note ? clean(String(r.note)).slice(0, 80) : undefined,
-        }));
-      if (rr.length) s.rows = rr;
-    }
-    if (o.pricing && typeof o.pricing === "object") {
-      const pr = o.pricing as Record<string, unknown>;
-      s.pricing = {
-        windowRate: String(pr.windowRate ?? "").slice(0, 20),
-        glassRate: String(pr.glassRate ?? "").slice(0, 20),
-        installCost: String(pr.installCost ?? "").slice(0, 20),
-        discountPct: String(pr.discountPct ?? "").slice(0, 10),
-        currency: clean(String(pr.currency || DEFAULT_PRICING.currency)).slice(0, 12) || DEFAULT_PRICING.currency,
-      };
-    }
-    if (o.gr && typeof o.gr === "object") {
-      const g = o.gr as { s?: unknown; d?: unknown };
-      if (Number(g.s) > 0) {
-        s.gr = {
-          s: Number(g.s),
-          d: (["n", "d", "u"].includes(String(g.d)) ? String(g.d) : "n") as RoundDir,
-        };
-      }
-    }
-    if (o.sel && typeof o.sel === "object") s.sel = o.sel as Record<string, boolean>;
-    if (o.inc && typeof o.inc === "object") s.inc = o.inc as Record<string, string>;
-    if (o.dec && typeof o.dec === "object") s.dec = o.dec as Record<string, string>;
-    if (o.rel && typeof o.rel === "object") s.rel = o.rel as AppState["rel"];
-    if (o.rnd && typeof o.rnd === "object") s.rnd = o.rnd as AppState["rnd"];
-    if (o.custom && typeof o.custom === "object") s.custom = o.custom as AppState["custom"];
-    s.cn = Number(o.cn) || 0;
-    if (["m", "cm", "mm"].includes(String(o.unit))) s.unit = o.unit as UnitCode;
-    s.cascade = o.cascade !== false;
-    s.view = o.view === "table" ? "table" : "cards";
-    s.layout = validLayout(o.layout) || defaultLayout();
-    const svStep = Number(o.step);
-    if ([1, 2, 3, 4, 5].includes(svStep)) s.step = svStep as StepNum;
-  }
-  return s;
-}
-
-function loadInitialState(): AppState {
-  let raw: Record<string, unknown> = {};
-  try {
-    const o = JSON.parse(localStorage.getItem(KEY) || "null");
-    if (o && typeof o === "object") raw = o;
-  } catch {
-    // ignore
-  }
-  try {
-    const r = JSON.parse(localStorage.getItem(RKEY) || "null");
-    if (r && typeof r === "object" && !Array.isArray(r)) raw.rel = r;
-  } catch {
-    // ignore
-  }
-  try {
-    const c = JSON.parse(localStorage.getItem(CKEY) || "null");
-    if (c && typeof c === "object") {
-      if (c.custom && typeof c.custom === "object") raw.custom = c.custom;
-      if (c.cn) raw.cn = Math.max(Number(raw.cn) || 0, Number(c.cn) || 0);
-      if (Array.isArray(c.utypes)) raw.utypes = c.utypes;
-    }
-  } catch {
-    // ignore
-  }
-
-  const s = hydrateState(raw);
-  Object.keys(s.custom).forEach((n) => {
-    if (!Array.isArray(s.custom[n])) s.custom[n] = [];
-    s.custom[n].forEach((c) => {
-      c.name = clean(c.name);
-      c.group = clean(c.group);
-      s.cn = Math.max(s.cn, Number(String(c.id).slice(1)) || 0);
-    });
-  });
-  s.layout = syncLayoutWithCustom(s);
-  s.rows = withTrailingEmpty(s.rows);
-
-  // Validate saved step so Step 3/4 doesn't reopen empty
-  if (s.step >= 3) {
-    const check = buildResults(s);
-    if (!check.data.length) {
-      s.step = 2;
-    } else if (s.step === 3) {
-      s.step = 4;
-    }
-  }
-  return s;
-}
-
-function loadSavedProjects(): SavedProject[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(PKEY) || "[]");
-    if (!Array.isArray(raw)) return [];
-    return raw.filter((p): p is SavedProject => Boolean(p && p.id && p.name && p.data));
-  } catch {
-    return [];
-  }
-}
-
-const dstr = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
-
-interface ConfirmConfig {
-  title: string;
-  message: string;
-  confirmLabel: string;
-  cancelLabel?: string;
-  danger?: boolean;
-  onConfirm: () => void;
-}
-
-interface PendingChoice {
-  r: WindowRow;
-  i: number;
-  ml: boolean;
-  mw: boolean;
-  draftL: string;
-  draftW: string;
-}
-
-function ScaledDecimalInput({
-  storedCm,
-  scaleFactor,
-  placeholder,
-  zeroAsEmpty = false,
-  unsigned = false,
-  onCommitCm,
-}: {
-  storedCm: string;
-  scaleFactor: number;
-  placeholder?: string;
-  zeroAsEmpty?: boolean;
-  unsigned?: boolean;
-  onCommitCm: (nextCm: string) => void;
-}) {
-  const formatDisplay = useCallback(
-    (rawCm: string) => {
-      if (rawCm === "" || rawCm == null) return "";
-      const n = num(rawCm);
-      if (n === null || isNaN(n)) return rawCm;
-      const val = Math.round((n / scaleFactor) * 1e6) / 1e6;
-      if (zeroAsEmpty && val === 0) return "";
-      return String(val);
-    },
-    [scaleFactor, zeroAsEmpty]
-  );
-
-  const [focused, setFocused] = useState(false);
-  const [draft, setDraft] = useState(() => formatDisplay(storedCm));
-  const lastSentRef = useRef<string | null>(null);
-  const prevScaleRef = useRef(scaleFactor);
-
-  useEffect(() => {
-    const scaleChanged = prevScaleRef.current !== scaleFactor;
-    prevScaleRef.current = scaleFactor;
-    if (!focused || scaleChanged || storedCm !== lastSentRef.current) {
-      setDraft(formatDisplay(storedCm));
-      if (scaleChanged || storedCm !== lastSentRef.current) {
-        lastSentRef.current = null;
-      }
-    }
-  }, [storedCm, scaleFactor, focused, formatDisplay]);
-
-  return (
-    <input
-      inputMode="decimal"
-      placeholder={placeholder}
-      value={focused ? draft : formatDisplay(storedCm)}
-      onFocus={() => {
-        lastSentRef.current = null;
-        setDraft(formatDisplay(storedCm));
-        setFocused(true);
-      }}
-      onBlur={() => {
-        setFocused(false);
-        lastSentRef.current = null;
-        setDraft(formatDisplay(storedCm));
-      }}
-      onChange={(ev) => {
-        const cleaned = ev.target.value
-          .replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)))
-          .replace(/[٫،,]/g, ".")
-          .replace(unsigned ? /[^0-9.]/g : /[^0-9.\-+]/g, "");
-        setDraft(cleaned);
-        if (cleaned === "" || cleaned === "." || cleaned === "-" || cleaned === "+") {
-          const fallback = zeroAsEmpty ? "0" : "";
-          lastSentRef.current = fallback;
-          onCommitCm(fallback);
-          return;
-        }
-        const parsed = num(cleaned);
-        if (parsed !== null && !isNaN(parsed)) {
-          const cmStr = String(Math.round(parsed * scaleFactor * 1e6) / 1e6);
-          lastSentRef.current = cmStr;
-          onCommitCm(cmStr);
-        } else {
-          lastSentRef.current = cleaned;
-          onCommitCm(cleaned);
-        }
-      }}
-    />
-  );
-}
+import {
+  DARK_ONLY_PALS,
+  FONT_LEVELS,
+  LEGACY_PAL_MAP,
+  PALS,
+  SNAP_KEYS,
+  dstr,
+  hydrateState,
+  loadInitialState,
+  loadSavedProjects,
+  withTrailingEmpty,
+} from "./utils/storage";
+import type { ConfirmConfig, PendingChoice } from "./utils/storage";
+import { ScaledDecimalInput, TypeIcon } from "./components/UiPrimitives";
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
@@ -5235,355 +4913,79 @@ export default function App() {
         );
       })()}
 
-      {/* نافذة الحفظ والمشاركة */}
-      {saveOpen && (
-        <div className="dlg">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-            <b style={{ fontSize: 19 }}>💾 حفظ ومشاركة النتائج</b>
-            <button
-              type="button"
-              className="btn sm"
-              style={{ width: "auto", margin: 0 }}
-              onClick={() => setSaveOpen(false)}
-            >
-              ✕
-            </button>
-          </div>
-
-          <label className="svl">
-            <span>
-              اسم المشروع <small>(يُكتب في الترويسة ويُسمّى به الملف)</small>
-            </span>
-            <input
-              id="pjName"
-              maxLength={60}
-              placeholder="مثال: فيلا أبو أحمد"
-              autoComplete="off"
-              value={pjName}
-              onChange={(e) => setPjName(e.target.value)}
-            />
-          </label>
-
-          <div className="svinfo">
-            تلقائياً في الترويسة: {res.type} · <bdi dir="ltr">{dstr()}</bdi> · {res.data.length} شباك
-            {res.hasQ ? ` (${res.qtotal} قطعة)` : ""}
-          </div>
-
-          {state.step === 5 ? (
-            <>
-              <div className="s4w-sel-box">
-                <label className="s4w-sel-opt">
-                  <input
-                    type="checkbox"
-                    className="s4w-chk"
-                    checked={s4IncSpecs}
-                    onChange={(e) => setS4IncSpecs(e.target.checked)}
-                  />
-                  <span>🪟 التفاصيل</span>
-                </label>
-                <label className="s4w-sel-opt">
-                  <input
-                    type="checkbox"
-                    className="s4w-chk"
-                    checked={s4IncCut}
-                    onChange={(e) => setS4IncCut(e.target.checked)}
-                  />
-                  <span>✂️ التقطيع المحدد</span>
-                </label>
-                <label className="s4w-sel-opt">
-                  <input
-                    type="checkbox"
-                    className="s4w-chk"
-                    checked={s4IncPrice}
-                    onChange={(e) => setS4IncPrice(e.target.checked)}
-                  />
-                  <span>💰 التسعير</span>
-                </label>
-              </div>
-
-              <div className="s4w-exp-sec">
-                <div className="s4w-exp-lbl">🔗 تنزيل مدمج (جدول النتائج + التفاصيل والتقطيع والتسعير)</div>
-                <div className="svgrid">
-                  <button
-                    type="button"
-                    className="btn p"
-                    onClick={() => {
-                      setSaveOpen(false);
-                      handleExportStep4Pdf(true, "save");
-                    }}
-                  >
-                    📄 PDF مدمج
-                  </button>
-                  <button
-                    type="button"
-                    className="btn p"
-                    onClick={() => {
-                      setSaveOpen(false);
-                      handleExportStep4Xlsx(true, "save");
-                    }}
-                  >
-                    📊 إكسل مدمج
-                  </button>
-                  <button
-                    type="button"
-                    className="btn g"
-                    onClick={() => {
-                      setSaveOpen(false);
-                      handleExportStep4Pdf(true, "share");
-                    }}
-                  >
-                    📤 مشاركة PDF مدمج
-                  </button>
-                  <button
-                    type="button"
-                    className="btn g"
-                    onClick={() => {
-                      setSaveOpen(false);
-                      handleExportStep4Xlsx(true, "share");
-                    }}
-                  >
-                    📤 مشاركة إكسل مدمج
-                  </button>
-                </div>
-              </div>
-
-              <div className="s4w-exp-sec" style={{ marginTop: 12 }}>
-                <div className="s4w-exp-lbl">📑 تنزيل منفصل (التفاصيل والتقطيع والتسعير فقط)</div>
-                <div className="svgrid">
-                  <button
-                    type="button"
-                    className="btn w"
-                    onClick={() => {
-                      setSaveOpen(false);
-                      handleExportStep4Pdf(false, "save");
-                    }}
-                  >
-                    📄 PDF منفصل
-                  </button>
-                  <button
-                    type="button"
-                    className="btn w"
-                    onClick={() => {
-                      setSaveOpen(false);
-                      handleExportStep4Xlsx(false, "save");
-                    }}
-                  >
-                    📊 إكسل منفصل
-                  </button>
-                  <button
-                    type="button"
-                    className="btn g"
-                    onClick={() => {
-                      setSaveOpen(false);
-                      handleExportStep4Pdf(false, "share");
-                    }}
-                  >
-                    📤 مشاركة PDF منفصل
-                  </button>
-                  <button
-                    type="button"
-                    className="btn g"
-                    onClick={() => {
-                      setSaveOpen(false);
-                      handleExportStep4Xlsx(false, "share");
-                    }}
-                  >
-                    📤 مشاركة إكسل منفصل
-                  </button>
-                </div>
-              </div>
-            </>
-          ) : (
-            <div className="svgrid">
-              <button
-                type="button"
-                className="btn p"
-                onClick={() => {
-                  setSaveOpen(false);
-                  handleExportPdf("save");
-                }}
-              >
-                📄 حفظ PDF
-              </button>
-              <button
-                type="button"
-                className="btn p"
-                onClick={() => {
-                  setSaveOpen(false);
-                  handleExportXlsx("save");
-                }}
-              >
-                📊 حفظ إكسل
-              </button>
-              <button
-                type="button"
-                className="btn g"
-                onClick={() => {
-                  setSaveOpen(false);
-                  handleExportPdf("share");
-                }}
-              >
-                📤 مشاركة PDF
-              </button>
-              <button
-                type="button"
-                className="btn g"
-                onClick={() => {
-                  setSaveOpen(false);
-                  handleExportXlsx("share");
-                }}
-              >
-                📤 مشاركة إكسل
-              </button>
-            </div>
-          )}
-
-          <details className="svmore">
-            <summary>خيارات أخرى</summary>
-            <button
-              type="button"
-              className="btn g"
-              onClick={() => {
-                if (res.table.length) {
-                  copyText(
-                    getTabLines()
-                      .map((r) => r.join("\t"))
-                      .join("\n"),
-                    "تم النسخ. الصقها في إكسل"
-                  );
-                }
-              }}
-            >
-              📋 نسخ للإكسل
-            </button>
-            <button
-              type="button"
-              className="btn g"
-              onClick={async () => {
-                const txt = getPlainTextResults();
-                if (!txt) return;
-                if (navigator.share) {
-                  try {
-                    await navigator.share({ text: txt });
-                    return;
-                  } catch {
-                    // fallback copy
-                  }
-                }
-                copyText(txt, "تم نسخ النتائج كنص");
-              }}
-            >
-              💬 إرسال النتائج كنص
-            </button>
-            <button
-              type="button"
-              className="btn w"
-              onClick={() => {
-                if (!res.table.length) return;
-                setSaveOpen(false);
-                const csv =
-                  "\uFEFF" +
-                  getTabLines()
-                    .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
-                    .join("\r\n");
-                saveBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), `${fnBase()}.csv`, "text/csv", "save", fnBase());
-              }}
-            >
-              📄 ملف نصي CSV
-            </button>
-            <button
-              type="button"
-              className="btn w"
-              onClick={() => {
-                setSaveOpen(false);
-                setAltOpen(true);
-              }}
-            >
-              🆘 لم يُحفظ الملف؟ جرّب طرقاً بديلة
-            </button>
-          </details>
-        </div>
-      )}
-
-      {/* نافذة الطرق البديلة */}
-      {altOpen && (
-        <div className="dlg">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-            <b style={{ fontSize: 19 }}>🆘 طرق بديلة للحصول على النتائج</b>
-            <button
-              type="button"
-              className="btn sm"
-              style={{ width: "auto", margin: 0 }}
-              onClick={() => setAltOpen(false)}
-            >
-              ✕
-            </button>
-          </div>
-          <p className="lead">بعض المتصفحات تمنع حفظ الملفات تلقائياً. جرّب إحدى هذه الطرق:</p>
-          <button
-            type="button"
-            className="btn p"
-            onClick={async () => {
-              if (!lastSavedBlobRef.current) {
-                toast("احفظ الملف أولاً ثم افتحه");
-                return;
-              }
-              setAltOpen(false);
-              await saveBlob(
-                lastSavedBlobRef.current.blob,
-                lastSavedBlobRef.current.filename,
-                lastSavedBlobRef.current.mime,
-                "save",
-                lastSavedBlobRef.current.folder
-              );
-            }}
-          >
-            📂 إعادة تنزيل الملف
-          </button>
-          <button
-            type="button"
-            className="btn g"
-            onClick={() => {
-              if (res.table.length) {
-                copyText(
-                  getTabLines()
-                    .map((r) => r.join("\t"))
-                    .join("\n"),
-                  "تم النسخ. الصقها في إكسل أو Google Sheets"
-                );
-              }
-            }}
-          >
-            📋 نسخ الجدول ثم لصقه في إكسل
-          </button>
-          <button
-            type="button"
-            className="btn g"
-            onClick={() => {
-              const t = getPlainTextResults();
-              if (t) {
-                const a = document.createElement("a");
-                a.href = `https://wa.me/?text=${encodeURIComponent(t)}`;
-                a.target = "_blank";
-                a.rel = "noopener";
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-              }
-            }}
-          >
-            💬 إرسال النتائج بالواتساب
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setAltTextOpen((v) => !v)}
-          >
-            👁 عرض النتائج كنص لنسخه يدوياً
-          </button>
-          {altTextOpen && <textarea readOnly value={getPlainTextResults()} />}
-        </div>
-      )}
+      <SaveExportModal
+        saveOpen={saveOpen}
+        onCloseSave={() => setSaveOpen(false)}
+        altOpen={altOpen}
+        onCloseAlt={() => setAltOpen(false)}
+        onOpenAltFromSave={() => {
+          setSaveOpen(false);
+          setAltOpen(true);
+        }}
+        altTextOpen={altTextOpen}
+        onToggleAltText={() => setAltTextOpen((v) => !v)}
+        step={state.step}
+        pjName={pjName}
+        onChangePjName={setPjName}
+        res={res}
+        s4IncSpecs={s4IncSpecs}
+        onChangeS4IncSpecs={setS4IncSpecs}
+        s4IncCut={s4IncCut}
+        onChangeS4IncCut={setS4IncCut}
+        s4IncPrice={s4IncPrice}
+        onChangeS4IncPrice={setS4IncPrice}
+        onExportPdf={(mode) => void handleExportPdf(mode)}
+        onExportXlsx={(mode) => void handleExportXlsx(mode)}
+        onExportStep4Pdf={(merged, mode) => void handleExportStep4Pdf(merged, mode)}
+        onExportStep4Xlsx={(merged, mode) => void handleExportStep4Xlsx(merged, mode)}
+        onExportCsv={() => {
+          if (!res.table.length) return;
+          const csv =
+            "\uFEFF" +
+            getTabLines()
+              .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
+              .join("\r\n");
+          saveBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), `${fnBase()}.csv`, "text/csv", "save", fnBase());
+        }}
+        onCopyForExcel={(msg) => {
+          if (res.table.length) {
+            copyText(
+              getTabLines()
+                .map((r) => r.join("\t"))
+                .join("\n"),
+              msg
+            );
+          }
+        }}
+        onSharePlainText={async () => {
+          const txt = getPlainTextResults();
+          if (!txt) return;
+          if (navigator.share) {
+            try {
+              await navigator.share({ text: txt });
+              return;
+            } catch {
+              // fallback copy
+            }
+          }
+          copyText(txt, "تم نسخ النتائج كنص");
+        }}
+        onRetryLastSave={async () => {
+          if (!lastSavedBlobRef.current) {
+            toast("احفظ الملف أولاً ثم افتحه");
+            return;
+          }
+          setAltOpen(false);
+          await saveBlob(
+            lastSavedBlobRef.current.blob,
+            lastSavedBlobRef.current.filename,
+            lastSavedBlobRef.current.mime,
+            "save",
+            lastSavedBlobRef.current.folder
+          );
+        }}
+        getPlainTextResults={getPlainTextResults}
+      />
 
       {/* نافذة نسخ شباك محدد حسب رقمه */}
       {copyByNumOpen && (
@@ -5718,131 +5120,11 @@ export default function App() {
         </div>
       )}
 
-      {/* نافذة استيراد من Excel */}
-      {xlImportState && (
-        <div className="pop-modal" onClick={() => setXlImportState(null)}>
-          <div className="wbox" onClick={(e) => e.stopPropagation()}>
-            <h2 style={{ marginBottom: 6 }}>📊 استيراد من Excel</h2>
-            <p className="wl" style={{ marginTop: 0 }}>
-              الملف: <b>{xlImportState.fileName}</b>
-              {xlImportState.parsed.projectName ? ` · المشروع: ${xlImportState.parsed.projectName}` : ""}
-              . اختر ما تريد أخذه منه:
-            </p>
-
-            {xlImportState.parsed.rows && (
-              <>
-                <label className="xlc">
-                  <input
-                    type="checkbox"
-                    checked={xlImportState.useRows}
-                    onChange={(ev) =>
-                      setXlImportState((prev) =>
-                        prev ? { ...prev, useRows: ev.target.checked, err: "" } : null
-                      )
-                    }
-                  />
-                  <span>
-                    📏 القياسات: <b>{xlImportState.parsed.rows.length}</b> شباك
-                    {(() => {
-                      const ready = xlImportState.parsed.rows!.filter(
-                        (r) => r.l !== null && r.w !== null
-                      ).length;
-                      const pendCnt = xlImportState.parsed.rows!.length - ready;
-                      const parts: string[] = [];
-                      if (pendCnt > 0) parts.push(`منها ${pendCnt} غير جاهز`);
-                      if (xlImportState.parsed.hasNames) parts.push("شاملة الأسماء");
-                      return parts.length ? ` (${parts.join(" · ")})` : "";
-                    })()}
-                  </span>
-                </label>
-
-                {xlImportState.useRows && (
-                  <div className="xlsub">
-                    <label className="xlu-lbl">
-                      وحدة القياسات في الملف
-                      <select
-                        value={xlImportState.unit}
-                        onChange={(ev) =>
-                          setXlImportState((prev) =>
-                            prev ? { ...prev, unit: ev.target.value as UnitCode } : null
-                          )
-                        }
-                      >
-                        {(["m", "cm", "mm"] as UnitCode[]).map((u) => (
-                          <option key={u} value={u}>
-                            {UFULL[u]}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="xlr">
-                      <input
-                        type="radio"
-                        name="xlmode"
-                        checked={xlImportState.mode === "add"}
-                        onChange={() =>
-                          setXlImportState((prev) => (prev ? { ...prev, mode: "add" } : null))
-                        }
-                      />
-                      <span>إضافتها بعد شبابيكي الحالية</span>
-                    </label>
-                    <label className="xlr">
-                      <input
-                        type="radio"
-                        name="xlmode"
-                        checked={xlImportState.mode === "rep"}
-                        onChange={() =>
-                          setXlImportState((prev) => (prev ? { ...prev, mode: "rep" } : null))
-                        }
-                      />
-                      <span>استبدال شبابيكي الحالية بها</span>
-                    </label>
-                  </div>
-                )}
-              </>
-            )}
-
-            {xlImportState.parsed.settings && (
-              <label className="xlc">
-                <input
-                  type="checkbox"
-                  checked={xlImportState.useSettings}
-                  onChange={(ev) =>
-                    setXlImportState((prev) =>
-                      prev ? { ...prev, useSettings: ev.target.checked, err: "" } : null
-                    )
-                  }
-                />
-                <span>
-                  ⚙ الإعدادات: النوع «{String(xlImportState.parsed.settings.type || "")}» والعلاقات
-                  والتخصيص <small>(تستبدل علاقاتك الحالية)</small>
-                </span>
-              </label>
-            )}
-
-            {xlImportState.err && <div className="xl-err">{xlImportState.err}</div>}
-
-            <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
-              <button
-                type="button"
-                className="btn sm"
-                style={{ flex: 1 }}
-                onClick={() => setXlImportState(null)}
-              >
-                إلغاء
-              </button>
-              <button
-                type="button"
-                className="btn sm p"
-                style={{ flex: 1 }}
-                onClick={executeXlsxImport}
-              >
-                استيراد ✓
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ExcelImportModal
+        xlImportState={xlImportState}
+        setXlImportState={setXlImportState}
+        onExecute={executeXlsxImport}
+      />
 
       <input
         ref={xlFileRef}
@@ -5950,130 +5232,19 @@ export default function App() {
         </div>
       )}
 
-      {/* نافذة الترحيب والمساعدة */}
-      {welOpen && (
-        <div
-          id="wel"
-          onClick={() => {
-            setWelOpen(false);
-            try {
-              localStorage.setItem(WELCOME_KEY, "1");
-            } catch {
-              // ignore
-            }
-          }}
-        >
-          <div className="wbox" onClick={(e) => e.stopPropagation()}>
-            <h2>👋 أهلاً بك</h2>
-            <p className="wl">احسب كل مقاسات الشباك أو الواجهة من الطول والعرض فقط، في ثلاث خطوات:</p>
-            <ol>
-              <li>
-                <b>اختر النوع</b> (مثل شباك 3 مجاري نظامي أو شباك 2.5 نظامي).
-              </li>
-              <li>
-                <b>اكتب الطول والعرض</b> لكل شباك، واختر الوحدة (م / سم / مم). الطول = الارتفاع، والعرض = من جنب لجنب.
-              </li>
-              <li>
-                <b>النتائج</b> تظهر جاهزة: انسخ أي رقم بالضغط عليه، أو احفظها PDF نصي خفيف أو Excel.
-              </li>
-            </ol>
-            <p className="wn">
-              💡 من «تخصيص» تقدر تخفي أو تُظهر خانات <b>المساحة</b> أو تضيف زيادة أو نقصاناً، ومن «متقدمة» تغيّر العلاقات وتضيف خانة جديدة.
-            </p>
-            <button
-              type="button"
-              className="btn p"
-              onClick={() => {
-                setWelOpen(false);
-                try {
-                  localStorage.setItem(WELCOME_KEY, "1");
-                } catch {
-                  // ignore
-                }
-              }}
-            >
-              ابدأ ✓
-            </button>
-            <p className="wh">تجد هذا الشرح دائماً من زر «؟» أعلى الصفحة.</p>
-          </div>
-        </div>
-      )}
-
-      {/* نافذة تأكيد عام (بديل مخصص لـ confirm) */}
-      {confirmDlg && (
-        <div className="pop-modal" onClick={() => setConfirmDlg(null)}>
-          <div className="wbox" onClick={(e) => e.stopPropagation()}>
-            <h2>{confirmDlg.title}</h2>
-            <p className="wl" style={{ marginTop: 6 }}>
-              {confirmDlg.message}
-            </p>
-            <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
-              <button
-                type="button"
-                className="btn sm"
-                style={{ flex: 1 }}
-                onClick={() => setConfirmDlg(null)}
-              >
-                {confirmDlg.cancelLabel || "تراجع"}
-              </button>
-              <button
-                type="button"
-                className={`btn sm ${confirmDlg.danger ? "r" : "p"}`}
-                style={{ flex: 1 }}
-                onClick={() => {
-                  const fn = confirmDlg.onConfirm;
-                  setConfirmDlg(null);
-                  fn();
-                }}
-              >
-                {confirmDlg.confirmLabel}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* نافذة تحذير الخروج عند الضغط على زر الرجوع في الشاشة الأولى */}
-      {exitPromptOpen && (
-        <div
-          className="pop-modal"
-          onClick={() => {
-            setExitPromptOpen(false);
-            window.history.pushState({ step: state.step }, "");
-          }}
-        >
-          <div className="wbox" onClick={(e) => e.stopPropagation()}>
-            <h2>⚠️ هل تريد الخروج؟</h2>
-            <p className="wl" style={{ marginTop: 6 }}>
-              بياناتك وقياساتك محفوظة تلقائياً على جهازك. هل تريد الخروج من التطبيق؟
-            </p>
-            <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
-              <button
-                type="button"
-                className="btn sm p"
-                style={{ flex: 1 }}
-                onClick={() => {
-                  setExitPromptOpen(false);
-                  window.history.pushState({ step: state.step }, "");
-                }}
-              >
-                البقاء في التطبيق
-              </button>
-              <button
-                type="button"
-                className="btn sm r"
-                style={{ flex: 1 }}
-                onClick={() => {
-                  setExitPromptOpen(false);
-                  window.history.back();
-                }}
-              >
-                خروج
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AppDialogs
+        welOpen={welOpen}
+        onCloseWelcome={() => setWelOpen(false)}
+        confirmDlg={confirmDlg}
+        onCloseConfirm={() => setConfirmDlg(null)}
+        exitPromptOpen={exitPromptOpen}
+        currentStep={state.step}
+        onCloseExitStay={() => setExitPromptOpen(false)}
+        onConfirmExit={() => {
+          setExitPromptOpen(false);
+          window.history.back();
+        }}
+      />
 
       {/* شريط إشعار التنزيل */}
       {openBar && (
