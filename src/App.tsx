@@ -3,6 +3,7 @@ import appIconUrl from "./assets/app-icon.png";
 import Splash from "./components/Splash";
 import Step4Workspace, { DEFAULT_PRICING, buildStep4ExportData } from "./components/Step4Workspace";
 import SmartAssistant from "./components/SmartAssistant";
+import RobotIcon3D from "./components/RobotIcon3D";
 import {
   AR_DIGITS,
   BASE_REL,
@@ -3154,7 +3155,7 @@ export default function App() {
               aria-label="المساعد الذكي"
               onClick={() => setAiOpen(true)}
             >
-              🤖
+              <RobotIcon3D size={24} />
             </button>
             <button
               type="button"
