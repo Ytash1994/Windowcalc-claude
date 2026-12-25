@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import appIconUrl from "./assets/app-icon.png";
 import Splash from "./components/Splash";
-import Step4Workspace, { DEFAULT_PRICING } from "./components/Step4Workspace";
+import Step4Workspace, { DEFAULT_PRICING, buildStep4ExportData } from "./components/Step4Workspace";
 import SmartAssistant from "./components/SmartAssistant";
 import {
   AR_DIGITS,
@@ -452,6 +452,10 @@ export default function App() {
   const [welOpen, setWelOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [step4CutSel, setStep4CutSel] = useState<Record<string, boolean>>({});
+  const [s4IncSpecs, setS4IncSpecs] = useState(true);
+  const [s4IncCut, setS4IncCut] = useState(true);
+  const [s4IncPrice, setS4IncPrice] = useState(true);
   const [altOpen, setAltOpen] = useState(false);
   const [altTextOpen, setAltTextOpen] = useState(false);
   const [copyByNumOpen, setCopyByNumOpen] = useState(false);
@@ -2295,6 +2299,98 @@ export default function App() {
         areaTotals: res.areaTotals,
       });
       await saveBlob(blob, `${fnBase()}.pdf`, "application/pdf", mode, fnBase());
+    } catch {
+      toast("تعذّر إنشاء ملف PDF");
+    }
+  };
+
+  const buildMergedStep4Table = () => {
+    const s4 = buildStep4ExportData(state, res, cat, {
+      cutSel: step4CutSel,
+      includeSpecs: s4IncSpecs,
+      includeCutList: s4IncCut,
+      includePricing: s4IncPrice,
+    });
+    const specCols: { label: string; pick: (i: number) => string }[] = [];
+    if (s4.specs.some((x) => x.dir)) specCols.push({ label: "اتجاه الفتح", pick: (i) => s4.specs[i]?.dir || "—" });
+    if (s4.specs.some((x) => x.color)) specCols.push({ label: "اللون", pick: (i) => s4.specs[i]?.color || "—" });
+    if (s4.specs.some((x) => x.glass)) specCols.push({ label: "الزجاج", pick: (i) => s4.specs[i]?.glass || "—" });
+    if (s4.specs.some((x) => x.note)) specCols.push({ label: "ملاحظة", pick: (i) => s4.specs[i]?.note || "—" });
+    const mergedStruct = [
+      ...res.xstruct,
+      ...specCols.map((c) => ({ group: false, hue: 215, label: c.label, name: c.label, subs: [""] })),
+    ];
+    const mergedTable = res.xtable.map((row, idx) => [
+      ...row,
+      ...specCols.map((c) => c.pick(idx)),
+    ]);
+    return { s4, mergedStruct, mergedTable };
+  };
+
+  const handleExportStep4Xlsx = async (merged: boolean, mode: "save" | "share") => {
+    if (!res.table.length) {
+      toast("لا توجد نتائج للتصدير");
+      return;
+    }
+    try {
+      const ds = dstr();
+      const { s4, mergedStruct, mergedTable } = buildMergedStep4Table();
+      let sub = `${pjName ? `المشروع: ${pjName}   |   ` : ""}نوع المنتج: ${res.type}   |   الوحدة: ${UFULL[state.unit]}${res.area ? `   |   المساحة: ${UAREA[state.unit]}` : ""}   |   التاريخ: \u2066${ds}\u2069   |   عدد الشبابيك: ${res.data.length}${res.hasQ ? ` (${res.qtotal} قطعة)` : ""}`;
+      const notes = exportNotes();
+      sub += notes.length ? `   |   ${notes.join("   |   ")}` : "   |   بدون تعديلات";
+      const blob = buildXlsx({
+        dup: res.dupRows,
+        dupOther: res.dupOther,
+        areaTotals: res.areaTotals,
+        areaUnitLabel: UAS[state.unit],
+        title: pjName ? `${pjName} — نتائج قياسات الشبابيك والواجهات` : "نتائج قياسات الشبابيك والواجهات",
+        sub,
+        struct: merged ? mergedStruct : res.xstruct,
+        table: merged ? mergedTable : res.xtable,
+        settings: merged ? buildSettingsExportInfo(ds) : undefined,
+        step4: s4,
+        step4Only: !merged,
+      });
+      const suffix = merged ? "_شامل" : "_التفاصيل_والتقطيع";
+      await saveBlob(
+        blob,
+        `${fnBase()}${suffix}.xlsx`,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        mode,
+        fnBase()
+      );
+    } catch {
+      toast("تعذّر إنشاء ملف إكسل");
+    }
+  };
+
+  const handleExportStep4Pdf = async (merged: boolean, mode: "save" | "share") => {
+    if (!res.table.length) {
+      toast("لا توجد نتائج للتصدير");
+      return;
+    }
+    toast("جارٍ تجهيز ملف PDF…", 1800);
+    try {
+      const { s4, mergedStruct, mergedTable } = buildMergedStep4Table();
+      const blob = await buildPdf({
+        project: pjName,
+        type: res.type,
+        unit: UFULL[state.unit],
+        area: res.area ? UAREA[state.unit] : "",
+        areaUnitLabel: UAS[state.unit],
+        date: dstr(),
+        count: `${res.data.length}${res.hasQ ? ` (${res.qtotal} قطعة)` : ""}`,
+        notes: exportNotes(),
+        struct: merged ? mergedStruct : res.xstruct,
+        table: merged ? mergedTable : res.xtable,
+        dup: res.dupRows,
+        dupOther: res.dupOther,
+        areaTotals: res.areaTotals,
+        step4: s4,
+        step4Only: !merged,
+      });
+      const suffix = merged ? "_شامل" : "_التفاصيل_والتقطيع";
+      await saveBlob(blob, `${fnBase()}${suffix}.pdf`, "application/pdf", mode, fnBase());
     } catch {
       toast("تعذّر إنشاء ملف PDF");
     }
@@ -4804,6 +4900,8 @@ export default function App() {
             res={res}
             cat={cat}
             pjName={pjName}
+            cutSel={step4CutSel}
+            onChangeCutSel={setStep4CutSel}
             onUpdateRowSpec={(rowRef, patch) => {
               setState((prev) => ({
                 ...prev,
@@ -4852,7 +4950,7 @@ export default function App() {
                 → النتائج
               </button>
               <button type="button" className="btn p" onClick={() => openSaveDialog()}>
-                💾 حفظ ومشاركة
+                💾 حفظ النتائج والتفاصيل
               </button>
             </>
           )}
@@ -5170,48 +5268,174 @@ export default function App() {
             {res.hasQ ? ` (${res.qtotal} قطعة)` : ""}
           </div>
 
-          <div className="svgrid">
-            <button
-              type="button"
-              className="btn p"
-              onClick={() => {
-                setSaveOpen(false);
-                handleExportPdf("save");
-              }}
-            >
-              📄 حفظ PDF
-            </button>
-            <button
-              type="button"
-              className="btn p"
-              onClick={() => {
-                setSaveOpen(false);
-                handleExportXlsx("save");
-              }}
-            >
-              📊 حفظ إكسل
-            </button>
-            <button
-              type="button"
-              className="btn g"
-              onClick={() => {
-                setSaveOpen(false);
-                handleExportPdf("share");
-              }}
-            >
-              📤 مشاركة PDF
-            </button>
-            <button
-              type="button"
-              className="btn g"
-              onClick={() => {
-                setSaveOpen(false);
-                handleExportXlsx("share");
-              }}
-            >
-              📤 مشاركة إكسل
-            </button>
-          </div>
+          {state.step === 5 ? (
+            <>
+              <div className="s4w-sel-box">
+                <label className="s4w-sel-opt">
+                  <input
+                    type="checkbox"
+                    className="s4w-chk"
+                    checked={s4IncSpecs}
+                    onChange={(e) => setS4IncSpecs(e.target.checked)}
+                  />
+                  <span>🪟 التفاصيل</span>
+                </label>
+                <label className="s4w-sel-opt">
+                  <input
+                    type="checkbox"
+                    className="s4w-chk"
+                    checked={s4IncCut}
+                    onChange={(e) => setS4IncCut(e.target.checked)}
+                  />
+                  <span>✂️ التقطيع المحدد</span>
+                </label>
+                <label className="s4w-sel-opt">
+                  <input
+                    type="checkbox"
+                    className="s4w-chk"
+                    checked={s4IncPrice}
+                    onChange={(e) => setS4IncPrice(e.target.checked)}
+                  />
+                  <span>💰 التسعير</span>
+                </label>
+              </div>
+
+              <div className="s4w-exp-sec">
+                <div className="s4w-exp-lbl">🔗 تنزيل مدمج (جدول النتائج + التفاصيل والتقطيع والتسعير)</div>
+                <div className="svgrid">
+                  <button
+                    type="button"
+                    className="btn p"
+                    onClick={() => {
+                      setSaveOpen(false);
+                      handleExportStep4Pdf(true, "save");
+                    }}
+                  >
+                    📄 PDF مدمج
+                  </button>
+                  <button
+                    type="button"
+                    className="btn p"
+                    onClick={() => {
+                      setSaveOpen(false);
+                      handleExportStep4Xlsx(true, "save");
+                    }}
+                  >
+                    📊 إكسل مدمج
+                  </button>
+                  <button
+                    type="button"
+                    className="btn g"
+                    onClick={() => {
+                      setSaveOpen(false);
+                      handleExportStep4Pdf(true, "share");
+                    }}
+                  >
+                    📤 مشاركة PDF مدمج
+                  </button>
+                  <button
+                    type="button"
+                    className="btn g"
+                    onClick={() => {
+                      setSaveOpen(false);
+                      handleExportStep4Xlsx(true, "share");
+                    }}
+                  >
+                    📤 مشاركة إكسل مدمج
+                  </button>
+                </div>
+              </div>
+
+              <div className="s4w-exp-sec" style={{ marginTop: 12 }}>
+                <div className="s4w-exp-lbl">📑 تنزيل منفصل (التفاصيل والتقطيع والتسعير فقط)</div>
+                <div className="svgrid">
+                  <button
+                    type="button"
+                    className="btn w"
+                    onClick={() => {
+                      setSaveOpen(false);
+                      handleExportStep4Pdf(false, "save");
+                    }}
+                  >
+                    📄 PDF منفصل
+                  </button>
+                  <button
+                    type="button"
+                    className="btn w"
+                    onClick={() => {
+                      setSaveOpen(false);
+                      handleExportStep4Xlsx(false, "save");
+                    }}
+                  >
+                    📊 إكسل منفصل
+                  </button>
+                  <button
+                    type="button"
+                    className="btn g"
+                    onClick={() => {
+                      setSaveOpen(false);
+                      handleExportStep4Pdf(false, "share");
+                    }}
+                  >
+                    📤 مشاركة PDF منفصل
+                  </button>
+                  <button
+                    type="button"
+                    className="btn g"
+                    onClick={() => {
+                      setSaveOpen(false);
+                      handleExportStep4Xlsx(false, "share");
+                    }}
+                  >
+                    📤 مشاركة إكسل منفصل
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="svgrid">
+              <button
+                type="button"
+                className="btn p"
+                onClick={() => {
+                  setSaveOpen(false);
+                  handleExportPdf("save");
+                }}
+              >
+                📄 حفظ PDF
+              </button>
+              <button
+                type="button"
+                className="btn p"
+                onClick={() => {
+                  setSaveOpen(false);
+                  handleExportXlsx("save");
+                }}
+              >
+                📊 حفظ إكسل
+              </button>
+              <button
+                type="button"
+                className="btn g"
+                onClick={() => {
+                  setSaveOpen(false);
+                  handleExportPdf("share");
+                }}
+              >
+                📤 مشاركة PDF
+              </button>
+              <button
+                type="button"
+                className="btn g"
+                onClick={() => {
+                  setSaveOpen(false);
+                  handleExportXlsx("share");
+                }}
+              >
+                📤 مشاركة إكسل
+              </button>
+            </div>
+          )}
 
           <details className="svmore">
             <summary>خيارات أخرى</summary>
