@@ -382,6 +382,12 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          mkdir -p "$HOME/.android"
+          cp .github/android-debug.keystore "$HOME/.android/debug.keystore"
+          VER_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VER_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          sed -i "s/versionCode [0-9]\+/versionCode ${VER_CODE}/" android/app/build.gradle
+          sed -i "s/versionName \"[^\"]*\"/versionName \"${VER_NAME}\"/" android/app/build.gradle
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
