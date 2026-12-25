@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import appIconUrl from "./assets/app-icon.png";
 import Splash from "./components/Splash";
+import Step4Workspace, { DEFAULT_PRICING } from "./components/Step4Workspace";
 import {
   AR_DIGITS,
   BASE_REL,
@@ -200,8 +201,22 @@ function hydrateState(rawObj: unknown): AppState {
           W: String(r.W == null ? "" : r.W).slice(0, 20),
           p: (["L", "W", "B"].includes(String(r.p)) ? String(r.p) : "") as PendingMode,
           q: String(r.q == null ? "" : r.q).replace(/[^0-9]/g, "").slice(0, 4),
+          dir: r.dir ? clean(String(r.dir)).slice(0, 40) : undefined,
+          color: r.color ? clean(String(r.color)).slice(0, 40) : undefined,
+          glass: r.glass ? clean(String(r.glass)).slice(0, 40) : undefined,
+          note: r.note ? clean(String(r.note)).slice(0, 80) : undefined,
         }));
       if (rr.length) s.rows = rr;
+    }
+    if (o.pricing && typeof o.pricing === "object") {
+      const pr = o.pricing as Record<string, unknown>;
+      s.pricing = {
+        windowRate: String(pr.windowRate ?? "").slice(0, 20),
+        glassRate: String(pr.glassRate ?? "").slice(0, 20),
+        installCost: String(pr.installCost ?? "").slice(0, 20),
+        discountPct: String(pr.discountPct ?? "").slice(0, 10),
+        currency: clean(String(pr.currency || DEFAULT_PRICING.currency)).slice(0, 12) || DEFAULT_PRICING.currency,
+      };
     }
     if (o.gr && typeof o.gr === "object") {
       const g = o.gr as { s?: unknown; d?: unknown };
@@ -224,7 +239,7 @@ function hydrateState(rawObj: unknown): AppState {
     s.view = o.view === "table" ? "table" : "cards";
     s.layout = validLayout(o.layout) || defaultLayout();
     const svStep = Number(o.step);
-    if ([1, 2, 3, 4].includes(svStep)) s.step = svStep as StepNum;
+    if ([1, 2, 3, 4, 5].includes(svStep)) s.step = svStep as StepNum;
   }
   return s;
 }
@@ -584,6 +599,7 @@ export default function App() {
           layout: s.layout,
           unit: s.unit,
           step: s.step,
+          pricing: s.pricing,
         })
       );
       localStorage.setItem(RKEY, JSON.stringify(s.rel || {}));
@@ -3089,6 +3105,7 @@ export default function App() {
             { g: 1 as StepNum, num: 1, label: "النوع" },
             { g: 2 as StepNum, num: 2, label: "القياسات" },
             { g: 4 as StepNum, num: 3, label: "النتائج" },
+            { g: 5 as StepNum, num: 4, label: "التفاصيل" },
           ].map((s) => (
             <button
               key={s.g}
@@ -4768,6 +4785,38 @@ export default function App() {
             )}
           </section>
         )}
+
+        {/* ================= الخطوة 5 (تاب 4 الاختيارية): التفاصيل والتقطيع والتسعير ================= */}
+        {state.step === 5 && (
+          <Step4Workspace
+            state={state}
+            res={res}
+            cat={cat}
+            pjName={pjName}
+            onUpdateRowSpec={(rowRef, patch) => {
+              setState((prev) => ({
+                ...prev,
+                rows: prev.rows.map((r) => (r === rowRef ? { ...r, ...patch } : r)),
+              }));
+            }}
+            onApplySpecsToAll={(patch) => {
+              setState((prev) => ({
+                ...prev,
+                rows: prev.rows.map((r) =>
+                  r.L || r.W || r.p ? { ...r, ...patch } : r
+                ),
+              }));
+            }}
+            onUpdatePricing={(patch) => {
+              setState((prev) => ({
+                ...prev,
+                pricing: { ...DEFAULT_PRICING, ...(prev.pricing || {}), ...patch },
+              }));
+            }}
+            onCopyText={copyText}
+            onToast={toast}
+          />
+        )}
       </main>
 
       {/* الشريط السفلي */}
@@ -4777,6 +4826,19 @@ export default function App() {
             <>
               <button type="button" className="btn back s4" onClick={() => goToStep(2)}>
                 → القياسات
+              </button>
+              <button type="button" className="btn g" onClick={() => goToStep(5)}>
+                ✂️ تفاصيل وتسعير ←
+              </button>
+              <button type="button" className="btn p" onClick={() => openSaveDialog()}>
+                💾 حفظ
+              </button>
+            </>
+          )}
+          {state.step === 5 && (
+            <>
+              <button type="button" className="btn back s4" onClick={() => goToStep(4)}>
+                → النتائج
               </button>
               <button type="button" className="btn p" onClick={() => openSaveDialog()}>
                 💾 حفظ ومشاركة
