@@ -3,21 +3,42 @@ import {
   AR_DIGITS,
   UF,
   UN,
+  buildResults,
+  createRuntimeCatalog,
   fdim,
   fmt,
   num,
   r6,
+  relParen,
   shownV,
 } from "../engine/calc";
 import type { RuntimeCatalog } from "../engine/calc";
-import type { AppState, BuildResult, ComputedWindow } from "../types";
-import { DEFAULT_PRICING } from "./Step4Workspace";
+import type {
+  AppState,
+  BuildResult,
+  ComputedWindow,
+  SavedProject,
+  StepNum,
+  ViewMode,
+} from "../types";
+import { DEFAULT_PRICING, buildStep4ExportData } from "./Step4Workspace";
 import RobotIcon3D from "./RobotIcon3D";
+
+export interface AssistantActions {
+  openProject: (proj: SavedProject) => void;
+  exportPdf: (mode: "save" | "share", kind: "standard" | "merged" | "separate") => void;
+  exportXlsx: (mode: "save" | "share", kind: "standard" | "merged" | "separate") => void;
+  exportBackup: () => void;
+  openSaveDialog: () => void;
+  goToStep: (step: StepNum) => void;
+  setViewMode: (view: ViewMode) => void;
+}
 
 interface ChatMsg {
   id: number;
   role: "user" | "bot";
   text: string;
+  actionNote?: string;
 }
 
 interface SmartAssistantProps {
@@ -27,17 +48,20 @@ interface SmartAssistantProps {
   res: BuildResult;
   cat: RuntimeCatalog;
   pjName: string;
+  projects: SavedProject[];
+  actions: AssistantActions;
   onCopyText: (txt: string, msg?: string) => void;
   onToast: (msg: string, ms?: number) => void;
 }
 
 const QUICK_PROMPTS = [
   "لخّص المشروع",
-  "إجمالي المساحات",
+  "المشاريع المحفوظة",
   "قائمة الزجاج",
-  "الشبابيك المكررة",
-  "أكبر وأصغر شباك",
+  "احفظ PDF مدمج",
+  "احفظ إكسل",
   "ملخص السعر",
+  "معادلات الحساب",
 ];
 
 function normAr(raw: string): string {
@@ -116,22 +140,176 @@ function formatWindowDetails(
   return lines.join("\n");
 }
 
-function answerQuestion(
+function findMatchingProject(qNorm: string, projects: SavedProject[]): SavedProject | null {
+  if (!projects.length) return null;
+  // Exact or substring match on normalized project name (longest match first)
+  const sorted = [...projects].sort((a, b) => b.name.length - a.name.length);
+  for (const p of sorted) {
+    const pn = normAr(p.name);
+    if (pn && qNorm.includes(pn)) return p;
+  }
+  // Word overlap match
+  const qWords = qNorm.split(/\s+/).filter((w) => w.length >= 2 && !["مشروع", "افتح", "شغل", "لخص", "ملخص", "اعطني", "من", "في", "عن"].includes(w));
+  for (const p of sorted) {
+    const pn = normAr(p.name);
+    if (qWords.some((w) => pn.includes(w))) return p;
+  }
+  return null;
+}
+
+interface LocalReply {
+  text: string;
+  actionNote?: string;
+}
+
+function answerLocally(
   question: string,
   state: AppState,
   res: BuildResult,
   cat: RuntimeCatalog,
-  pjName: string
-): string {
-  if (!res.data.length) {
-    return "لا توجد شبابيك مدخلة حالياً. أدخل قياسات شباك واحد على الأقل في الخطوة 2 ثم اسألني أي سؤال عنها.";
+  pjName: string,
+  projects: SavedProject[],
+  actions: AssistantActions
+): LocalReply {
+  const q = normAr(question);
+
+  // ---------- 1. Safe Actions: Open Saved Project ----------
+  if (/افتح|شغل|حمل|انتقل الي|غير الي/.test(q) && /مشروع/.test(q)) {
+    const hit = findMatchingProject(q, projects);
+    if (hit) {
+      actions.openProject(hit);
+      return {
+        text: `تم فتح مشروع «${hit.name}» بنجاح ✓ يمكنك الآن سؤالي عن أي تفصيل فيه.`,
+        actionNote: `📂 فُتح المشروع: ${hit.name}`,
+      };
+    }
+    if (!projects.length) {
+      return { text: "لا توجد مشاريع محفوظة حالياً لفتحها." };
+    }
+    return {
+      text: `لم أجد مشروعاً بهذا الاسم. المشاريع المحفوظة لديك:\n${projects.map((p) => `• ${p.name}`).join("\n")}`,
+    };
   }
 
-  const q = normAr(question);
+  // ---------- 2. List Saved Projects ----------
+  if (/مشاريع|المشاريع/.test(q) && !/لخص|ملخص|كم|مقاس|مساح|سعر/.test(q)) {
+    if (!projects.length) {
+      return { text: "لا توجد مشاريع محفوظة حالياً. يمكنك حفظ مشروعك من قائمة المشاريع في الأعلى." };
+    }
+    const lines = [`📁 المشاريع المحفوظة (${projects.length}):`];
+    projects.forEach((p, i) => {
+      const pState: AppState = { ...p.data, raw: false };
+      const pRes = buildResults(pState);
+      lines.push(`${i + 1}. ${p.name} — ${pState.type} (${pRes.qtotal} شباك)`);
+    });
+    lines.push("\nقل مثلاً: «افتح مشروع [الاسم]» أو «لخّص مشروع [الاسم]».");
+    return { text: lines.join("\n") };
+  }
+
+  // ---------- 3. Query a SPECIFIC Saved Project directly without switching ----------
+  if (/مشروع/.test(q) && projects.length > 0) {
+    const hit = findMatchingProject(q, projects);
+    if (hit && normAr(hit.name) !== normAr(pjName)) {
+      const pState: AppState = { ...hit.data, raw: false };
+      const pCat = createRuntimeCatalog(pState);
+      const pRes = buildResults(pState);
+      // Remove project name from query and answer using that project's live state!
+      const cleanedQ = q.replace(normAr(hit.name), "").trim() || "لخص المشروع";
+      const subReply = answerLocally(
+        cleanedQ,
+        pState,
+        pRes,
+        pCat,
+        hit.name,
+        [],
+        actions
+      );
+      return {
+        text: `📁 من المشروع المحفوظ «${hit.name}»:\n${subReply.text}`,
+        actionNote: subReply.actionNote,
+      };
+    }
+  }
+
+  // ---------- 4. Safe Actions: Save / Share / Export ----------
+  const wantsShare = /شارك|ارسل|واتساب|واتس/.test(q);
+  const wantsSave = /احفظ|نزل|حمل|تصدير|صدر|ملف/.test(q) || wantsShare;
+  if (wantsSave) {
+    const mode: "save" | "share" = wantsShare ? "share" : "save";
+    const kind: "standard" | "merged" | "separate" = /مدمج|شامل|كامل/.test(q)
+      ? "merged"
+      : /منفصل|التفاصيل فقط|التقطيع فقط/.test(q)
+        ? "separate"
+        : state.step === 5
+          ? "merged"
+          : "standard";
+
+    if (/نسخه احتياطيه|باك اب|backup/.test(q)) {
+      actions.exportBackup();
+      return {
+        text: "تم بدء حفظ النسخة الاحتياطية (JSON) لجميع أنواعك وعلاقاتك ✓",
+        actionNote: "💾 حفظ نسخة احتياطية",
+      };
+    }
+    if (/pdf|بي دي اف|بيديف/.test(q)) {
+      actions.exportPdf(mode, kind);
+      const kindLbl = kind === "merged" ? "مدمج" : kind === "separate" ? "منفصل" : "";
+      return {
+        text: `تم بدء ${mode === "share" ? "مشاركة" : "حفظ"} ملف PDF ${kindLbl} ✓`.replace(/\s+/g, " "),
+        actionNote: `📄 ${mode === "share" ? "مشاركة" : "حفظ"} PDF ${kindLbl}`.trim(),
+      };
+    }
+    if (/اكسل|اكسيل|excel|xlsx/.test(q)) {
+      actions.exportXlsx(mode, kind);
+      const kindLbl = kind === "merged" ? "مدمج" : kind === "separate" ? "منفصل" : "";
+      return {
+        text: `تم بدء ${mode === "share" ? "مشاركة" : "حفظ"} ملف إكسل ${kindLbl} ✓`.replace(/\s+/g, " "),
+        actionNote: `📊 ${mode === "share" ? "مشاركة" : "حفظ"} إكسل ${kindLbl}`.trim(),
+      };
+    }
+    if (/نافذه الحفظ|خيارات الحفظ/.test(q)) {
+      actions.openSaveDialog();
+      return { text: "تم فتح نافذة الحفظ والمشاركة ✓", actionNote: "💾 نافذة الحفظ" };
+    }
+  }
+
+  // ---------- 5. Safe Actions: View & Navigation ----------
+  if (/اعرض الجدول|عرض جدول|حول لجدول/.test(q)) {
+    actions.setViewMode("table");
+    actions.goToStep(4);
+    return { text: "تم التحويل إلى عرض الجدول في النتائج ✓", actionNote: "📊 عرض الجدول" };
+  }
+  if (/اعرض البطاقات|عرض بطاقات|حول لبطاقات/.test(q)) {
+    actions.setViewMode("cards");
+    actions.goToStep(4);
+    return { text: "تم التحويل إلى عرض البطاقات في النتائج ✓", actionNote: "🃏 عرض البطاقات" };
+  }
+  if (/روح للتفاصيل|افتح التفاصيل|افتح التقطيع|افتح التسعير/.test(q)) {
+    actions.goToStep(5);
+    return { text: "تم الانتقال إلى التاب الرابعة (التفاصيل والتقطيع والتسعير) ✓", actionNote: "✂️ التاب الرابعة" };
+  }
+  if (/روح للنتائج|افتح النتائج/.test(q)) {
+    actions.goToStep(4);
+    return { text: "تم الانتقال إلى شاشة النتائج ✓", actionNote: "✅ النتائج" };
+  }
+
+  // ---------- 6. Data Queries (Read-only) ----------
+  if (!res.data.length) {
+    return {
+      text: "لا توجد شبابيك مدخلة حالياً. أدخل قياسات شباك واحد على الأقل أو اطلب مني فتح مشروع محفوظ.",
+    };
+  }
+
   const u = UN[state.unit];
   const { winSqM, glassSqM } = computeAreas(state, res);
 
-  // Detect optional part keyword
+  // Dynamic match against ALL field labels (including user custom fields!)
+  const dynamicFieldMatch = res.keys.find((k) => {
+    const lbl = normAr(cat.LABEL[k] || "");
+    if (!lbl || lbl.length < 2) return false;
+    return q.includes(lbl) || lbl.split(/[\s\-]+/).some((w) => w.length >= 3 && q.includes(w));
+  });
+
   const partKeywords: [RegExp, string][] = [
     [/زجاج|قزاز/, "زجاج"],
     [/حلق/, "حلق"],
@@ -143,47 +321,67 @@ function answerQuestion(
     [/حصيره|اباجور/, "حصيره"],
     [/عامود|عمود/, "عامود"],
   ];
-  const matchedPart = partKeywords.find(([re]) => re.test(q))?.[1];
+  const matchedPart =
+    partKeywords.find(([re]) => re.test(q))?.[1] ||
+    (dynamicFieldMatch ? normAr(cat.LABEL[dynamicFieldMatch]) : undefined);
 
-  // 1. Specific window by number ("شباك 4" / "رقم 3" / "#2")
+  // Formulas & Settings query
+  if (/معادل|كيف ينحسب|كيف تحسب|قانون|تقريب|تعديلات/.test(q)) {
+    if (matchedPart) {
+      const hits = res.keys.filter((k) => normAr(cat.LABEL[k] || "").includes(matchedPart));
+      if (hits.length) {
+        return {
+          text: [
+            `🧮 معادلة الحساب (${state.type}):`,
+            ...hits.map((k) => `• ${cat.LABEL[k]} = ${relParen(cat, state, k)}`),
+          ].join("\n"),
+        };
+      }
+    }
+    const lines = [
+      `🧮 معادلات وإعدادات «${state.type}» (الوحدة: ${u}):`,
+      ...res.keys.map((k) => `• ${cat.LABEL[k]} = ${relParen(cat, state, k)}`),
+    ];
+    if (state.gr.s > 0) lines.push(`\n• التقريب العام: ${state.gr.s} ${u}`);
+    if (res.adj) lines.push(`• التعديلات النشطة: ${res.adj}`);
+    return { text: lines.join("\n") };
+  }
+
+  // Specific window by number
   const numMatch = q.match(/(?:شباك|رقم|#)\s*(\d+)/) || q.match(/^\s*(\d+)\s*$/);
   if (numMatch) {
     const targetNum = numMatch[1];
     const found = res.data.find((d) => d.n === targetNum);
     if (!found) {
-      return `لم أجد شباكاً برقم ${targetNum}. الأرقام المتوفرة من 1 إلى ${res.data.length}.`;
+      return { text: `لم أجد شباكاً برقم ${targetNum}. الأرقام المتوفرة من 1 إلى ${res.data.length}.` };
     }
-    return formatWindowDetails(found, state, res, cat, matchedPart);
+    return { text: formatWindowDetails(found, state, res, cat, matchedPart) };
   }
 
-  // 2. Specific window by name (e.g. "شباك المطبخ")
+  // Specific window by name
   const byName = res.data.find(
     (d) => d.nm && d.nm.trim().length >= 2 && q.includes(normAr(d.nm))
   );
   if (byName) {
-    return formatWindowDetails(byName, state, res, cat, matchedPart);
+    return { text: formatWindowDetails(byName, state, res, cat, matchedPart) };
   }
 
-  // 3. Project Summary
-  if (/لخص|ملخص|تقرير|نظره عامه|معلومات المشروع|اعطني الكل/.test(q) && !/سعر|تكلفه/.test(q)) {
+  // Project Summary
+  if (/لخص|ملخص|تقرير|نظره عامه|معلومات|اعطني الكل/.test(q) && !/سعر|تكلفه/.test(q)) {
     const colors = [...new Set(res.data.map((d) => (d.row.color || "").trim()).filter(Boolean))];
     const glasses = [...new Set(res.data.map((d) => (d.row.glass || "").trim()).filter(Boolean))];
     const lines = [
       `📋 ملخص ${pjName ? `مشروع «${pjName}»` : "المشروع الحالي"}:`,
-      `• نوع المنتج: ${state.type}`,
+      `• نوع المنتج: ${state.type} (الوحدة: ${u})`,
       `• عدد الشبابيك: ${res.data.length} صف (${res.qtotal} شباك إجمالاً)`,
       `• إجمالي مساحة الشبابيك: ${winSqM.toFixed(2)} م²`,
       `• إجمالي مساحة الزجاج: ${glassSqM.toFixed(2)} م²`,
     ];
-    if (res.dups.length) {
-      lines.push(`• قياسات مكررة: ${res.dups.length} مقاسات متكررة`);
-    }
-    if (res.pend.length) {
-      lines.push(`• شبابيك بقياس غير جاهز: أرقام (${res.pend.join("، ")})`);
-    }
+    if (res.dups.length) lines.push(`• قياسات مكررة: ${res.dups.length} مقاسات متكررة`);
+    if (res.pend.length) lines.push(`• شبابيك بقياس غير جاهز: أرقام (${res.pend.join("، ")})`);
     if (colors.length) lines.push(`• الألوان: ${colors.join("، ")}`);
     if (glasses.length) lines.push(`• الزجاج: ${glasses.join("، ")}`);
-
+    if (res.adj) lines.push(`• تعديلات نشطة: ${res.adj}`);
     const pr = { ...DEFAULT_PRICING, ...(state.pricing || {}) };
     const wRate = Math.max(0, num(pr.windowRate) || 0);
     const gRate = Math.max(0, num(pr.glassRate) || 0);
@@ -194,10 +392,10 @@ function answerQuestion(
       const total = Math.max(0, gross - (gross * disc) / 100);
       lines.push(`• التكلفة التقديرية: ${total.toFixed(2)} ${pr.currency || "د.أ"}`);
     }
-    return lines.join("\n");
+    return { text: lines.join("\n") };
   }
 
-  // 4. Pricing / Cost
+  // Pricing
   if (/سعر|تكلفه|حساب|مبلغ|دينار|ريال|دولار|عرض/.test(q)) {
     const pr = { ...DEFAULT_PRICING, ...(state.pricing || {}) };
     const wRate = Math.max(0, num(pr.windowRate) || 0);
@@ -206,7 +404,9 @@ function answerQuestion(
     const disc = Math.min(100, Math.max(0, num(pr.discountPct) || 0));
     const cur = pr.currency || "د.أ";
     if (wRate === 0 && gRate === 0 && inst === 0) {
-      return `لم يتم إدخال أسعار بعد.\nإجمالي مساحة الشبابيك: ${winSqM.toFixed(2)} م²\nإجمالي مساحة الزجاج: ${glassSqM.toFixed(2)} م²\nيمكنك إدخال سعر المتر في التاب الرابعة (💰 التسعير).`;
+      return {
+        text: `لم يتم إدخال أسعار بعد.\nإجمالي مساحة الشبابيك: ${winSqM.toFixed(2)} م²\nإجمالي مساحة الزجاج: ${glassSqM.toFixed(2)} م²\nيمكنك إدخال سعر المتر في التاب الرابعة (💰 التسعير).`,
+      };
     }
     const winSub = r6(winSqM * wRate);
     const glassSub = r6(glassSqM * gRate);
@@ -219,81 +419,64 @@ function answerQuestion(
     if (inst > 0) lines.push(`• تركيب وإضافات: ${inst.toFixed(2)} ${cur}`);
     if (discAmt > 0) lines.push(`• خصم (${disc}%): − ${discAmt.toFixed(2)} ${cur}`);
     lines.push(`• الإجمالي النهائي: ${total.toFixed(2)} ${cur}`);
-    return lines.join("\n");
+    return { text: lines.join("\n") };
   }
 
-  // 5. Areas
+  // Areas
   if (/مساح|متر مربع|امتار/.test(q)) {
-    return [
-      "📐 إجمالي المساحات:",
-      `• مساحة الشبابيك (${res.qtotal} شباك): ${winSqM.toFixed(2)} م²`,
-      `• مساحة الزجاج: ${glassSqM.toFixed(2)} م²`,
-    ].join("\n");
+    return {
+      text: [
+        "📐 إجمالي المساحات:",
+        `• مساحة الشبابيك (${res.qtotal} شباك): ${winSqM.toFixed(2)} م²`,
+        `• مساحة الزجاج: ${glassSqM.toFixed(2)} م²`,
+      ].join("\n"),
+    };
   }
 
-  // 6. Duplicates
+  // Duplicates
   if (/مكرر|متشابه|نفس المقاس|نفس القياس/.test(q)) {
-    if (!res.dups.length) {
-      return "لا توجد شبابيك مكررة — جميع الشبابيك قياساتها مختلفة.";
-    }
+    if (!res.dups.length) return { text: "لا توجد شبابيك مكررة — جميع الشبابيك قياساتها مختلفة." };
     const lines = [`🔁 الشبابيك المتشابهة (${res.dups.length} مقاسات مكررة):`];
     res.dups.forEach((g) => {
       lines.push(`• ${fmt(g.L, state.unit)} × ${fmt(g.W, state.unit)} ${u} — العدد: ${g.cnt} (شبابيك: ${g.nums.join("، ")})`);
     });
-    return lines.join("\n");
+    return { text: lines.join("\n") };
   }
 
-  // 7. Pending windows
+  // Pending
   if (/غير جاهز|ناقص|معلق|لسا|فاضي/.test(q)) {
-    if (!res.pend.length) {
-      return "جميع الشبابيك قياساتها مكتملة ولا يوجد أي قياس غير جاهز ✓";
-    }
-    return `⏳ الشبابيك التي قياسها غير جاهز (${res.pend.length}): أرقام ${res.pend.join("، ")}.`;
+    if (!res.pend.length) return { text: "جميع الشبابيك قياساتها مكتملة ولا يوجد أي قياس غير جاهز ✓" };
+    return { text: `⏳ الشبابيك التي قياسها غير جاهز (${res.pend.length}): أرقام ${res.pend.join("، ")}.` };
   }
 
-  // 8. Largest / Smallest
+  // Largest / Smallest
   if (/اكبر|اصغر|اطول|اعرض/.test(q)) {
     const valid = res.data.filter((d) => d.L !== null && d.W !== null);
-    if (!valid.length) return "لا توجد شبابيك مكتملة القياس للمقارنة.";
-    const sorted = [...valid].sort((a, b) => (b.L! * b.W!) - (a.L! * a.W!));
+    if (!valid.length) return { text: "لا توجد شبابيك مكتملة القياس للمقارنة." };
+    const sorted = [...valid].sort((a, b) => b.L! * b.W! - a.L! * a.W!);
     const big = sorted[0];
     const small = sorted[sorted.length - 1];
-    return [
-      `⬆️ أكبر شباك: #${big.n}${big.nm ? ` (${big.nm})` : ""} — ${fmt(big.L, state.unit)} × ${fmt(big.W, state.unit)} ${u}`,
-      `⬇️ أصغر شباك: #${small.n}${small.nm ? ` (${small.nm})` : ""} — ${fmt(small.L, state.unit)} × ${fmt(small.W, state.unit)} ${u}`,
-    ].join("\n");
+    return {
+      text: [
+        `⬆️ أكبر شباك: #${big.n}${big.nm ? ` (${big.nm})` : ""} — ${fmt(big.L, state.unit)} × ${fmt(big.W, state.unit)} ${u}`,
+        `⬇️ أصغر شباك: #${small.n}${small.nm ? ` (${small.nm})` : ""} — ${fmt(small.L, state.unit)} × ${fmt(small.W, state.unit)} ${u}`,
+      ].join("\n"),
+    };
   }
 
-  // 9. Glass list
+  // Glass list
   if (/زجاج|قزاز|الواح/.test(q)) {
-    const toM = UF[state.unit] / 100;
-    const gMap = new Map<string, { label: string; qty: number; area: number; nums: string[] }>();
-    res.data.forEach((d) => {
-      const g = shownV(state, "G", d.res["G"] ?? "", false);
-      const h = shownV(state, "H", d.res["H"] ?? "", false);
-      if (typeof g !== "number" || typeof h !== "number" || g <= 0 || h <= 0) return;
-      const gt = (d.row.glass || "").trim();
-      const key = `${fmt(g, state.unit)}×${fmt(h, state.unit)}|${gt}`;
-      const cur = gMap.get(key) || {
-        label: `${fmt(g, state.unit)} × ${fmt(h, state.unit)} ${u}${gt ? ` [${gt}]` : ""}`,
-        qty: 0,
-        area: 0,
-        nums: [],
-      };
-      cur.qty += d.q;
-      cur.area = r6(cur.area + g * toM * (h * toM) * d.q);
-      cur.nums.push(d.n);
-      gMap.set(key, cur);
-    });
-    if (!gMap.size) return "لا توجد مقاسات زجاج محسوبة حالياً.";
+    const s4 = buildStep4ExportData(state, res, cat);
+    if (!s4.glassList.length) return { text: "لا توجد مقاسات زجاج محسوبة حالياً." };
     const lines = [`🪟 قائمة الزجاج (الإجمالي ${glassSqM.toFixed(2)} م²):`];
-    [...gMap.values()].forEach((it) => {
-      lines.push(`• ${it.label} — العدد: ${it.qty} (${it.area.toFixed(2)} م²) — شبابيك: ${it.nums.join("، ")}`);
+    s4.glassList.forEach((g) => {
+      const gt = g.glassType !== "غير محدد" ? ` [${g.glassType}]` : "";
+      lines.push(`• ${g.gStr} × ${g.hStr} ${u}${gt} — العدد: ${g.qty} (${g.areaSqM.toFixed(2)} م²) — شبابيك: ${g.winNums.join("، ")}`);
     });
-    return lines.join("\n");
+    return { text: lines.join("\n") };
   }
 
-  // 10. Specific profile cut list (حلق، منخل، صندوق، كشفة، حصيرة...)
+  // Dynamic Profile / Custom Field Cut List
   if (matchedPart) {
     const matchingKeys = res.keys.filter(
       (k) => fdim(cat, k) === 1 && normAr(cat.LABEL[k] || "").includes(matchedPart)
@@ -318,11 +501,11 @@ function answerQuestion(
           });
         }
       });
-      if (lines.length) return lines.join("\n");
+      if (lines.length) return { text: lines.join("\n") };
     }
   }
 
-  // 11. Filter by specs (color, direction, note)
+  // Filter by specs
   const specTerms = ["ابيض", "رمادي", "بني", "اسود", "شمبانيا", "خشبي", "سحاب", "مفصلي", "قلاب", "ثابت", "دبل", "عاكس", "مثلج", "مفرد"];
   const hitSpec = specTerms.find((t) => q.includes(t));
   if (hitSpec || /لون|الوان|اتجاه|فتح|ملاحظ/.test(q)) {
@@ -331,39 +514,44 @@ function answerQuestion(
         const hay = normAr(`${d.row.dir || ""} ${d.row.color || ""} ${d.row.glass || ""} ${d.row.note || ""}`);
         return hay.includes(hitSpec);
       });
-      if (!matches.length) return `لا توجد شبابيك تحمل المواصفة «${hitSpec}» حالياً.`;
+      if (!matches.length) return { text: `لا توجد شبابيك تحمل المواصفة «${hitSpec}» حالياً.` };
       const totalQ = matches.reduce((a, d) => a + d.q, 0);
-      return [
-        `🔎 الشبابيك المطابقة لـ «${hitSpec}» (${totalQ} شباك):`,
-        ...matches.map(
-          (d) => `• شباك #${d.n}${d.nm ? ` (${d.nm})` : ""}: ${fmt(d.L, state.unit)} × ${fmt(d.W, state.unit)} ${u}${d.q > 1 ? ` × ${d.q}` : ""}`
-        ),
-      ].join("\n");
+      return {
+        text: [
+          `🔎 الشبابيك المطابقة لـ «${hitSpec}» (${totalQ} شباك):`,
+          ...matches.map(
+            (d) => `• شباك #${d.n}${d.nm ? ` (${d.nm})` : ""}: ${fmt(d.L, state.unit)} × ${fmt(d.W, state.unit)} ${u}${d.q > 1 ? ` × ${d.q}` : ""}`
+          ),
+        ].join("\n"),
+      };
     }
     const withSpecs = res.data.filter((d) => d.row.dir || d.row.color || d.row.glass || d.row.note);
-    if (!withSpecs.length) return "لم تتم تعبئة ألوان أو اتجاهات فتح للشبابيك بعد (يمكنك تعبئتها اختيارياً في التاب الرابعة).";
-    return [
-      "📝 مواصفات الشبابيك المسجلة:",
-      ...withSpecs.map((d) => {
-        const p = [d.row.dir, d.row.color, d.row.glass, d.row.note].filter(Boolean).join(" · ");
-        return `• شباك #${d.n}${d.nm ? ` (${d.nm})` : ""}: ${p}`;
-      }),
-    ].join("\n");
+    if (!withSpecs.length) return { text: "لم تتم تعبئة ألوان أو اتجاهات فتح للشبابيك بعد." };
+    return {
+      text: [
+        "📝 مواصفات الشبابيك المسجلة:",
+        ...withSpecs.map((d) => {
+          const p = [d.row.dir, d.row.color, d.row.glass, d.row.note].filter(Boolean).join(" · ");
+          return `• شباك #${d.n}${d.nm ? ` (${d.nm})` : ""}: ${p}`;
+        }),
+      ].join("\n"),
+    };
   }
 
-  // 12. Count
+  // Count
   if (/كم شباك|كم عدد|العدد|كم قطعه/.test(q)) {
-    return `عدد الشبابيك: ${res.data.length} صف بإجمالي ${res.qtotal} شباك.`;
+    return { text: `عدد الشبابيك: ${res.data.length} صف بإجمالي ${res.qtotal} شباك.` };
   }
 
-  return [
-    "لم أفهم السؤال بدقة، لكن يمكنك سؤالي مثلاً:",
-    "• «لخّص المشروع» أو «إجمالي المساحات»",
-    "• «أعطني قياسات شباك 1» أو «زجاج شباك 2»",
-    "• «قائمة الزجاج» أو «مقاسات الحلق» أو «المنخل»",
-    "• «الشبابيك المكررة» أو «أكبر وأصغر شباك»",
-    "• «كم شباك لونه رمادي؟» أو «ملخص السعر»",
-  ].join("\n");
+  return {
+    text: [
+      "يمكنك سؤالي أو الطلب مني مباشرة، مثل:",
+      "• «احفظ PDF مدمج» أو «شارك إكسل» أو «احفظ نسخة احتياطية»",
+      "• «المشاريع المحفوظة» أو «افتح مشروع [الاسم]» أو «لخّص مشروع [الاسم]»",
+      "• «أعطني قياسات شباك 1» أو «معادلات الحساب» أو «قائمة الزجاج»",
+      "• «اعرض الجدول» أو «افتح التقطيع» أو «ملخص السعر»",
+    ].join("\n"),
+  };
 }
 
 export default function SmartAssistant({
@@ -373,6 +561,8 @@ export default function SmartAssistant({
   res,
   cat,
   pjName,
+  projects,
+  actions,
   onCopyText,
   onToast,
 }: SmartAssistantProps) {
@@ -380,7 +570,7 @@ export default function SmartAssistant({
     {
       id: 1,
       role: "bot",
-      text: "مرحباً! أنا المساعد الذكي المحلي (للقراءة والتلخيص فقط، بدون تعديل أي بيانات). اسألني كتابةً أو بالصوت 🎤 عن أي شباك أو مقاس أو مساحة أو سعر.",
+      text: "مرحباً! أنا المساعد الذكي المحلي (يعمل بدون إنترنت بالكامل). اسألني عن أي شباك أو معادلة أو مشروع محفوظ، أو اطلب مني حفظ ومشاركة الملفات أو فتح مشروع معين — كتابةً أو بالصوت 🎤.",
     },
   ]);
   const [input, setInput] = useState("");
@@ -413,7 +603,7 @@ export default function SmartAssistant({
       return;
     }
     window.speechSynthesis.cancel();
-    const cleanTxt = txt.replace(/[📋📐🪟🔁⬆️⬇️💰🔎📝✂️•─✓]/g, " ");
+    const cleanTxt = txt.replace(/[📋📐🪟🔁⬆️⬇️💰🔎📝✂️📂📄📊📤💾🧮•─✓]/g, " ");
     const u = new SpeechSynthesisUtterance(cleanTxt);
     u.lang = "ar-SA";
     u.rate = 1.02;
@@ -423,15 +613,15 @@ export default function SmartAssistant({
   const submitQuery = (raw: string) => {
     const q = raw.trim();
     if (!q) return;
-    const reply = answerQuestion(q, state, res, cat, pjName);
+    const local = answerLocally(q, state, res, cat, pjName, projects, actions);
     const baseId = Date.now();
     setMsgs((prev) => [
       ...prev,
       { id: baseId, role: "user", text: q },
-      { id: baseId + 1, role: "bot", text: reply },
+      { id: baseId + 1, role: "bot", text: local.text, actionNote: local.actionNote },
     ]);
     setInput("");
-    if (autoSpeak) speakText(reply);
+    if (autoSpeak) speakText(local.text);
   };
 
   const toggleVoiceInput = () => {
@@ -507,7 +697,7 @@ export default function SmartAssistant({
               </div>
               <div>
                 <b>المساعد الذكي</b>
-                <small>قراءة وتلخيص فقط · بدون إنترنت</small>
+                <small>محلي بالكامل · بدون إنترنت</small>
               </div>
             </div>
             <div className="ai-hacts">
@@ -541,7 +731,7 @@ export default function SmartAssistant({
           </div>
         </div>
 
-        {/* أسئلة سريعة */}
+        {/* أسئلة وأوامر سريعة */}
         <div className="ai-chips">
           {QUICK_PROMPTS.map((qp) => (
             <button key={qp} type="button" className="ai-chip" onClick={() => submitQuery(qp)}>
@@ -554,7 +744,10 @@ export default function SmartAssistant({
         <div className="ai-msgs" ref={listRef}>
           {msgs.map((m) => (
             <div key={m.id} className={`ai-msg ${m.role}`}>
-              <div className="ai-bubble">{m.text}</div>
+              <div className="ai-bubble">
+                {m.text}
+                {m.actionNote && <div className="ai-act-badge">⚡ {m.actionNote}</div>}
+              </div>
               {m.role === "bot" && m.id > 1 && (
                 <div className="ai-macts">
                   <button type="button" onClick={() => onCopyText(m.text, "تم نسخ الرد ✓")}>
@@ -588,7 +781,7 @@ export default function SmartAssistant({
           </button>
           <input
             type="text"
-            placeholder={listening ? "جارٍ الاستماع… تكلّم الآن" : "اسألني عن أي شباك أو مقاس أو سعر…"}
+            placeholder={listening ? "جارٍ الاستماع… تكلّم الآن" : "اطلب حفظ ملف، فتح مشروع، أو اسأل عن أي تفصيل…"}
             value={input}
             onChange={(e) => setInput(e.target.value)}
           />
