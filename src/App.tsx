@@ -91,12 +91,22 @@ import {
 import type { ConfirmConfig, PendingChoice } from "./utils/storage";
 import { ScaledDecimalInput, TypeIcon } from "./components/UiPrimitives";
 
+const ACTIVE_PJ_KEY = "winCalcActiveProjectV1";
+
+function loadActiveProjectName(): string {
+  try {
+    return (localStorage.getItem(ACTIVE_PJ_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [state, setState] = useState<AppState>(() => loadInitialState());
   const [projects, setProjects] = useState<SavedProject[]>(() => loadSavedProjects());
-  const [pjName, setPjName] = useState<string>("");
-  const [newProjName, setNewProjName] = useState<string>("");
+  const [pjName, setPjName] = useState<string>(() => loadActiveProjectName());
+  const [newProjName, setNewProjName] = useState<string>(() => loadActiveProjectName());
   const [editingProjId, setEditingProjId] = useState<string | null>(null);
   const [editingProjName, setEditingProjName] = useState<string>("");
 
@@ -262,49 +272,106 @@ export default function App() {
     document.body.classList.toggle("wide4", state.step === 4 && state.view === "table");
   }, [state.step, state.view]);
 
-  // Persist AppState & Projects to localStorage
-  const persistState = useCallback((s: AppState) => {
-    if (noSaveRef.current) return;
+  const pjNameRef = useRef(pjName);
+  pjNameRef.current = pjName;
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
+
+  // Persist active project name synchronously
+  useEffect(() => {
     try {
-      localStorage.setItem(
-        KEY,
-        JSON.stringify({
-          type: s.type,
-          rows: s.rows,
-          sel: s.sel,
-          inc: s.inc,
-          dec: s.dec,
-          rel: s.rel,
-          rnd: s.rnd,
-          gr: s.gr,
-          custom: s.custom,
-          cn: s.cn,
-          utypes: s.utypes,
-          cascade: s.cascade,
-          view: s.view,
-          layout: s.layout,
-          unit: s.unit,
-          step: s.step,
-          pricing: s.pricing,
-        })
-      );
-      localStorage.setItem(RKEY, JSON.stringify(s.rel || {}));
-      localStorage.setItem(CKEY, JSON.stringify({ custom: s.custom, cn: s.cn, utypes: s.utypes }));
+      if (pjName.trim()) localStorage.setItem(ACTIVE_PJ_KEY, pjName.trim());
+      else localStorage.removeItem(ACTIVE_PJ_KEY);
     } catch {
       // ignore
     }
+  }, [pjName]);
+
+  // Sync active project snapshot into saved projects list (and synchronously into localStorage)
+  const syncActiveProject = useCallback((s: AppState, targetName: string, createIfMissing = true) => {
+    const cleanName = clean(targetName).trim();
+    if (!cleanName || noSaveRef.current) return;
+    const { raw: _ignored, ...rest } = s;
+    void _ignored;
+    const hasWork = s.rows.some((r) => r.L || r.W || r.p || r.n);
+    const curList = projectsRef.current;
+    const existing = curList.find((p) => p.name === cleanName);
+    if (!existing && (!createIfMissing || !hasWork)) return;
+    const nextDataStr = JSON.stringify(rest);
+    if (existing && JSON.stringify(existing.data) === nextDataStr) return;
+
+    const nowIso = new Date().toISOString();
+    const updatedList: SavedProject[] = existing
+      ? curList.map((p) => (p.id === existing.id ? { ...p, updatedAt: nowIso, data: rest } : p))
+      : [{ id: `pj_${Date.now()}`, name: cleanName, updatedAt: nowIso, data: rest }, ...curList];
+
+    projectsRef.current = updatedList;
+    try {
+      localStorage.setItem(PKEY, JSON.stringify(updatedList));
+    } catch {
+      // ignore
+    }
+    setProjects(updatedList);
   }, []);
+
+  // Persist AppState & Active Project to localStorage
+  const persistState = useCallback(
+    (s: AppState) => {
+      if (noSaveRef.current) return;
+      try {
+        localStorage.setItem(
+          KEY,
+          JSON.stringify({
+            type: s.type,
+            rows: s.rows,
+            sel: s.sel,
+            inc: s.inc,
+            dec: s.dec,
+            rel: s.rel,
+            rnd: s.rnd,
+            gr: s.gr,
+            custom: s.custom,
+            cn: s.cn,
+            utypes: s.utypes,
+            cascade: s.cascade,
+            view: s.view,
+            layout: s.layout,
+            unit: s.unit,
+            step: s.step,
+            pricing: s.pricing,
+          })
+        );
+        localStorage.setItem(RKEY, JSON.stringify(s.rel || {}));
+        localStorage.setItem(CKEY, JSON.stringify({ custom: s.custom, cn: s.cn, utypes: s.utypes }));
+      } catch {
+        // ignore
+      }
+      if (pjNameRef.current.trim()) {
+        syncActiveProject(s, pjNameRef.current, true);
+      }
+    },
+    [syncActiveProject]
+  );
 
   useEffect(() => {
     const t = window.setTimeout(() => persistState(state), 220);
     return () => clearTimeout(t);
-  }, [state, persistState]);
+  }, [state, pjName, persistState]);
 
   useEffect(() => {
-    const onHide = () => persistState(state);
-    window.addEventListener("pagehide", onHide);
-    return () => window.removeEventListener("pagehide", onHide);
-  }, [state, persistState]);
+    const flushNow = () => persistState(stateRef.current);
+    const onVisChange = () => {
+      if (document.visibilityState === "hidden") flushNow();
+    };
+    window.addEventListener("pagehide", flushNow);
+    window.addEventListener("beforeunload", flushNow);
+    document.addEventListener("visibilitychange", onVisChange);
+    return () => {
+      window.removeEventListener("pagehide", flushNow);
+      window.removeEventListener("beforeunload", flushNow);
+      document.removeEventListener("visibilitychange", onVisChange);
+    };
+  }, [persistState]);
 
   useEffect(() => {
     try {
@@ -1005,7 +1072,23 @@ export default function App() {
   };
 
   const handleOpenProject = (proj: SavedProject) => {
-    const hydrated = hydrateState(proj.data);
+    // 1. Protect current work before switching!
+    const currentName = clean(pjNameRef.current).trim();
+    const hasCurrentWork = state.rows.some((r) => r.L || r.W || r.p || r.n);
+    let savedDraftNote = "";
+    if (currentName && currentName !== proj.name) {
+      syncActiveProject(state, currentName, true);
+    } else if (!currentName && hasCurrentWork) {
+      const now = new Date();
+      const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const draftName = `مسودة (${stamp})`;
+      syncActiveProject(state, draftName, true);
+      savedDraftNote = ` · تم حفظ عملك السابق كـ «${draftName}»`;
+    }
+
+    // Use the freshest version of the target project from projectsRef
+    const latestProj = projectsRef.current.find((p) => p.id === proj.id) || proj;
+    const hydrated = hydrateState(latestProj.data);
     // Preserve newer custom user types created after this project was saved
     state.utypes.forEach((u) => {
       if (!hydrated.utypes.some((x) => x.name === u.name)) {
@@ -1032,13 +1115,16 @@ export default function App() {
     hydrated.step = hydrated.rows.some((r) => r.L || r.W || r.p) ? 2 : 1;
     setDeletedUndo(null);
     setNegHighlightedRows(new WeakSet());
-    setPjName(proj.name);
+    setPjName(latestProj.name);
     setState(hydrated);
-    toast(`تم فتح مشروع «${proj.name}»`);
+    toast(`تم فتح مشروع «${latestProj.name}»${savedDraftNote}`);
   };
 
   const handleNewBlankProject = () => {
     const startFresh = () => {
+      if (pjNameRef.current.trim()) {
+        syncActiveProject(state, pjNameRef.current, true);
+      }
       setDeletedUndo(null);
       setNegHighlightedRows(new WeakSet());
       setPjName("");
@@ -1053,12 +1139,13 @@ export default function App() {
         unit: prev.unit,
         step: 2,
       }));
-      toast("بدأ مشروع جديد فارغ");
+      toast("بدأ مشروع جديد فارغ (تم حفظ مشروعك السابق ✓)");
     };
-    if (state.rows.some((r) => r.L || r.W || r.p || r.n)) {
+    const hasWork = state.rows.some((r) => r.L || r.W || r.p || r.n);
+    if (hasWork && !pjNameRef.current.trim()) {
       setConfirmDlg({
         title: "بدء مشروع جديد",
-        message: "سيتم تفريغ قياسات المشروع الحالي (احفظه أولاً إذا أردت الرجوع إليه). متابعة؟",
+        message: "لديك قياسات بدون اسم مشروع — هل تريد تفريغها وبدء مشروع جديد؟ (احفظها باسم أولاً إذا أردت الرجوع إليها).",
         confirmLabel: "مشروع جديد",
         onConfirm: startFresh,
       });
@@ -2938,7 +3025,7 @@ export default function App() {
             {/* المشاريع المحفوظة */}
             <details className="proj-sec">
               <summary>
-                <span>📁 المشاريع المحفوظة {pjName ? `· ${pjName}` : ""}</span>
+                <span>📁 المشاريع المحفوظة {pjName ? `· ${pjName} (✓ حفظ تلقائي)` : ""}</span>
                 <span className="proj-badge">{projects.length} مشروع</span>
               </summary>
               <div className="proj-save-row">
