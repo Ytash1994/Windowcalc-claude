@@ -6,6 +6,7 @@ import SmartAssistant from "./components/SmartAssistant";
 import RobotIcon3D from "./components/RobotIcon3D";
 import SaveExportModal from "./components/SaveExportModal";
 import ExcelImportModal from "./components/ExcelImportModal";
+import OcrImportModal from "./components/OcrImportModal";
 import AppDialogs from "./components/AppDialogs";
 import {
   AR_DIGITS,
@@ -132,6 +133,7 @@ export default function App() {
   const [welOpen, setWelOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [ocrOpen, setOcrOpen] = useState(false);
   const [step4CutSel, setStep4CutSel] = useState<Record<string, boolean>>({});
   const [s4IncSpecs, setS4IncSpecs] = useState(true);
   const [s4IncCut, setS4IncCut] = useState(true);
@@ -3693,8 +3695,18 @@ export default function App() {
               </button>
             </div>
 
+            <div className="addrow" style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                className="btn p full"
+                onClick={() => setOcrOpen(true)}
+              >
+                📷 تصوير وقراءة القياسات بالكاميرا (OCR)
+              </button>
+            </div>
+
             <details className="tools" style={{ marginTop: 12 }}>
-              <summary>📋 أدوات: لصق قياسات · استيراد Excel · مسح الكل</summary>
+              <summary>📋 أدوات: لصق قياسات · استيراد Excel · مسح بالكاميرا OCR</summary>
               <textarea
                 placeholder="الصق هنا: كل سطر فيه طول ثم عرض (أو طول عرض اسم)"
                 value={pasteText}
@@ -3703,6 +3715,9 @@ export default function App() {
               <div className="row">
                 <button type="button" className="btn g sm" onClick={handlePaste}>
                   إضافة المُلصق
+                </button>
+                <button type="button" className="btn p sm" onClick={() => setOcrOpen(true)}>
+                  📷 مسح بالكاميرا (OCR)
                 </button>
                 <button type="button" className="btn p sm" onClick={openXlsxImport}>
                   📊 استيراد من ملف Excel
@@ -5145,6 +5160,28 @@ export default function App() {
         xlImportState={xlImportState}
         setXlImportState={setXlImportState}
         onExecute={executeXlsxImport}
+      />
+
+      <OcrImportModal
+        open={ocrOpen}
+        unit={state.unit}
+        onClose={() => setOcrOpen(false)}
+        onApplyRows={(addedRows, replace) => {
+          setDeletedUndo(null);
+          setState((prev) => {
+            const base = replace ? [] : prev.rows.filter((r) => r.L || r.W || r.p || r.n);
+            return {
+              ...prev,
+              rows: withTrailingEmpty([...base, ...addedRows]),
+            };
+          });
+          toast(
+            replace
+              ? `تم استبدال القياسات بـ ${addedRows.length} شباك من الكاميرا ✓`
+              : `تمت إضافة ${addedRows.length} شباك من الكاميرا ✓`
+          );
+        }}
+        onToast={toast}
       />
 
       <input
