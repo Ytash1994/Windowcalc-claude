@@ -2,7 +2,7 @@ export type UnitCode = "m" | "cm" | "mm";
 export type RoundDir = "n" | "d" | "u";
 export type ViewMode = "cards" | "table";
 export type PendingMode = "" | "L" | "W" | "B";
-export type StepNum = 1 | 2 | 3 | 4;
+export type StepNum = 1 | 2 | 3 | 4 | 5;
 
 export interface WindowRow {
   n: string;
@@ -10,6 +10,18 @@ export interface WindowRow {
   W: string;
   p?: PendingMode;
   q?: string;
+  dir?: string;
+  color?: string;
+  glass?: string;
+  note?: string;
+}
+
+export interface PricingConfig {
+  windowRate: string;
+  glassRate: string;
+  installCost: string;
+  discountPct: string;
+  currency: string;
 }
 
 export interface RelConfig {
@@ -64,6 +76,7 @@ export interface AppState {
   view: ViewMode;
   unit: UnitCode;
   step: StepNum;
+  pricing?: PricingConfig;
 }
 
 export interface SavedProject {
