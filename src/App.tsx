@@ -347,14 +347,14 @@ export default function App() {
         // ignore
       }
       if (pjNameRef.current.trim()) {
-        syncActiveProject(s, pjNameRef.current, true);
+        syncActiveProject(s, pjNameRef.current, false);
       }
     },
     [syncActiveProject]
   );
 
   useEffect(() => {
-    const t = window.setTimeout(() => persistState(state), 220);
+    const t = window.setTimeout(() => persistState(state), 100);
     return () => clearTimeout(t);
   }, [state, pjName, persistState]);
 
@@ -366,10 +366,12 @@ export default function App() {
     window.addEventListener("pagehide", flushNow);
     window.addEventListener("beforeunload", flushNow);
     document.addEventListener("visibilitychange", onVisChange);
+    document.addEventListener("pause", flushNow);
     return () => {
       window.removeEventListener("pagehide", flushNow);
       window.removeEventListener("beforeunload", flushNow);
       document.removeEventListener("visibilitychange", onVisChange);
+      document.removeEventListener("pause", flushNow);
     };
   }, [persistState]);
 
@@ -2006,7 +2008,10 @@ export default function App() {
         setDeletedUndo(null);
         setNegHighlightedRows(new WeakSet());
         setState(hydrated);
-        if (parsed.projectName) setPjName(parsed.projectName);
+        if (parsed.projectName) {
+          setPjName(parsed.projectName);
+          syncActiveProject(hydrated, parsed.projectName, true);
+        }
         setXlImportState(null);
         toast(
           useRows && parsed.rows
@@ -3127,6 +3132,7 @@ export default function App() {
                                     danger: true,
                                     onConfirm: () => {
                                       setProjects((prev) => prev.filter((x) => x.id !== pj.id));
+                                      if (pjName === pj.name) setPjName("");
                                       toast("تم حذف المشروع");
                                     },
                                   })
