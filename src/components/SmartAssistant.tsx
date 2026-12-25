@@ -23,6 +23,7 @@ import type {
 } from "../types";
 import { DEFAULT_PRICING, buildStep4ExportData } from "./Step4Workspace";
 import RobotIcon3D from "./RobotIcon3D";
+import { getNativeMediaPlugin } from "../utils/nativeMedia";
 
 export interface AssistantActions {
   openProject: (proj: SavedProject) => void;
@@ -624,19 +625,50 @@ export default function SmartAssistant({
     if (autoSpeak) speakText(local.text);
   };
 
-  const toggleVoiceInput = () => {
+  const toggleVoiceInput = async () => {
     if (listening) {
       recRef.current?.stop();
       setListening(false);
       return;
     }
+
+    // 1. Android APK: use native Capacitor plugin (requests RECORD_AUDIO permission + launches native Arabic speech recognizer)
+    const nativeMedia = getNativeMediaPlugin();
+    if (nativeMedia) {
+      try {
+        setListening(true);
+        const resVoice = await nativeMedia.listen({
+          lang: "ar-JO",
+          prompt: "تكلّم الآن — اسأل المساعد الذكي…",
+        });
+        setListening(false);
+        if (resVoice?.text && resVoice.text.trim()) {
+          submitQuery(resVoice.text.trim());
+        } else if (!resVoice?.cancelled) {
+          onToast("لم يتم التقاط صوت واضح، حاول مرة أخرى", 2800);
+        }
+      } catch (err) {
+        setListening(false);
+        const msg = err instanceof Error ? err.message : String(err || "");
+        if (msg.includes("MIC_PERMISSION_DENIED")) {
+          onToast("يرجى السماح بصلاحية الميكروفون من إعدادات التطبيق لاستخدام الصوت", 3800);
+        } else if (msg.includes("SPEECH_UNAVAILABLE")) {
+          onToast("خدمة التعرّف على الصوت غير مفعّلة على الجهاز (تأكد من تفعيل خدمات Google)", 3800);
+        } else {
+          onToast("تعذّر تشغيل الميكروفون، حاول مرة أخرى", 3000);
+        }
+      }
+      return;
+    }
+
+    // 2. Web browser: request mic permission explicitly if needed, then start Web Speech API
     const winAny = window as unknown as {
       SpeechRecognition?: new () => {
         lang: string;
         interimResults: boolean;
         maxAlternatives: number;
         onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
+        onerror: ((e?: { error?: string }) => void) | null;
         onend: (() => void) | null;
         start: () => void;
         stop: () => void;
@@ -646,7 +678,7 @@ export default function SmartAssistant({
         interimResults: boolean;
         maxAlternatives: number;
         onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
+        onerror: ((e?: { error?: string }) => void) | null;
         onend: (() => void) | null;
         start: () => void;
         stop: () => void;
@@ -657,6 +689,17 @@ export default function SmartAssistant({
       onToast("الإدخال الصوتي غير مدعوم في هذا المتصفح، يمكنك الكتابة مباشرة", 3500);
       return;
     }
+
+    if (navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((t) => t.stop());
+      } catch {
+        onToast("يرجى السماح بصلاحية الميكروفون في المتصفح للتحدث بالصوت", 3500);
+        return;
+      }
+    }
+
     try {
       const rec = new SR();
       rec.lang = "ar-JO";
@@ -669,9 +712,13 @@ export default function SmartAssistant({
           submitQuery(transcript);
         }
       };
-      rec.onerror = () => {
+      rec.onerror = (e) => {
         setListening(false);
-        onToast("تعذّر سماع الصوت، حاول مرة أخرى أو اكتب سؤالك", 3000);
+        if (e?.error === "not-allowed" || e?.error === "service-not-allowed") {
+          onToast("تم رفض صلاحية الميكروفون — يرجى السماح بها من إعدادات المتصفح", 3500);
+        } else {
+          onToast("تعذّر سماع الصوت، حاول مرة أخرى أو اكتب سؤالك", 3000);
+        }
       };
       rec.onend = () => {
         setListening(false);
