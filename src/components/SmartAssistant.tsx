@@ -12,6 +12,7 @@ import {
 import type { RuntimeCatalog } from "../engine/calc";
 import type { AppState, BuildResult, ComputedWindow } from "../types";
 import { DEFAULT_PRICING } from "./Step4Workspace";
+import RobotIcon3D from "./RobotIcon3D";
 
 interface ChatMsg {
   id: number;
@@ -498,28 +499,45 @@ export default function SmartAssistant({
     <div className="ai-ov" onClick={onClose}>
       <div className="ai-sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="المساعد الذكي">
         <div className="ai-head">
-          <div className="ai-title">
-            <span>🤖</span>
-            <div>
-              <b>المساعد الذكي (قراءة فقط)</b>
-              <small>يعمل بدون إنترنت — لا يعدّل بياناتك</small>
+          <div className="ai-handle" aria-hidden="true" />
+          <div className="ai-head-row">
+            <div className="ai-title">
+              <div className="ai-avatar" aria-hidden="true">
+                <RobotIcon3D size={32} />
+              </div>
+              <div>
+                <b>المساعد الذكي</b>
+                <small>قراءة وتلخيص فقط · بدون إنترنت</small>
+              </div>
             </div>
-          </div>
-          <div className="ai-hacts">
-            <button
-              type="button"
-              className={`ai-icon-btn${autoSpeak ? " on" : ""}`}
-              title="قراءة الردود صوتياً"
-              onClick={() => {
-                setAutoSpeak((v) => !v);
-                if (autoSpeak && "speechSynthesis" in window) window.speechSynthesis.cancel();
-              }}
-            >
-              {autoSpeak ? "🔊" : "🔇"}
-            </button>
-            <button type="button" className="ai-icon-btn" aria-label="إغلاق" onClick={onClose}>
-              ✕
-            </button>
+            <div className="ai-hacts">
+              {msgs.length > 1 && (
+                <button
+                  type="button"
+                  className="ai-icon-btn"
+                  title="مسح المحادثة"
+                  aria-label="مسح المحادثة"
+                  onClick={() => setMsgs((prev) => prev.slice(0, 1))}
+                >
+                  🗑
+                </button>
+              )}
+              <button
+                type="button"
+                className={`ai-icon-btn${autoSpeak ? " on" : ""}`}
+                title="قراءة الردود صوتياً"
+                aria-label="قراءة الردود صوتياً"
+                onClick={() => {
+                  setAutoSpeak((v) => !v);
+                  if (autoSpeak && "speechSynthesis" in window) window.speechSynthesis.cancel();
+                }}
+              >
+                {autoSpeak ? "🔊" : "🔇"}
+              </button>
+              <button type="button" className="ai-icon-btn" aria-label="إغلاق" onClick={onClose}>
+                ✕
+              </button>
+            </div>
           </div>
         </div>
 
@@ -570,11 +588,11 @@ export default function SmartAssistant({
           </button>
           <input
             type="text"
-            placeholder={listening ? "جارٍ الاستماع… تكلّم الآن" : "اسأل مثلاً: لخص المشروع أو شباك 2…"}
+            placeholder={listening ? "جارٍ الاستماع… تكلّم الآن" : "اسألني عن أي شباك أو مقاس أو سعر…"}
             value={input}
             onChange={(e) => setInput(e.target.value)}
           />
-          <button type="submit" className="ai-send" aria-label="إرسال">
+          <button type="submit" className="ai-send" aria-label="إرسال" disabled={!input.trim()}>
             ←
           </button>
         </form>
