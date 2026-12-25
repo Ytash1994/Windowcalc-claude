@@ -1,5 +1,5 @@
 import { SIG_NAME, SIG_PHONE } from "../engine/calc";
-import type { AreaTotalItem, ExportStructUnit } from "../types";
+import type { AreaTotalItem, ExportStructUnit, Step4ExportData } from "../types";
 
 export interface XlsxSettingsField {
   label: string;
@@ -25,6 +25,8 @@ export interface XlsxExportInfo {
   areaTotals?: AreaTotalItem[];
   areaUnitLabel?: string;
   settings?: XlsxSettingsConfig;
+  step4?: Step4ExportData;
+  step4Only?: boolean;
 }
 
 function hslHex(h: number, s: number, l: number): string {
@@ -480,18 +482,157 @@ export function buildXlsx(info: XlsxExportInfo): Blob {
     cols.push(`<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`);
   }
 
-  const s2 = info.settings ? settingsSheet(info.settings, st) : null;
+  const buildStep4Sheet = (s4: Step4ExportData): string => {
+    const t1 = st({ b: 1, sz: 15, fc: "FFFFFFFF", f: "FF1F2937", bw: "thin", bc: "FF1F2937" });
+    const t2 = st({ sz: 10, fc: "FF374151", f: "FFF3F4F6", bw: "thin", bc: "FFD1D5DB" });
+    const secBlue = st({ b: 1, sz: 12, fc: "FF1E3A8A", f: "FFDBEAFE", bw: "medium", bc: "FF3B82F6" });
+    const secGreen = st({ b: 1, sz: 12, fc: "FF0F5132", f: "FFD1E7DD", bw: "medium", bc: "FF198754" });
+    const secGold = st({ b: 1, sz: 12, fc: "FF7A5200", f: "FFFFF1C7", bw: "medium", bc: "FFB8860B" });
+    const hdr = st({ b: 1, f: "FFE5E7EB", bw: "medium", bc: GRAY });
+    const cel = st({ f: "FFFFFFFF", bc: "FFB8C0C8" });
+    const celB = st({ b: 1, f: "FFFFFFFF", bc: "FFB8C0C8" });
+    const celEven = st({ f: "FFF3F4F6", bc: "FFB8C0C8" });
+    const totS = st({ b: 1, sz: 12, fc: "FF0F5132", f: "FFD1E7DD", bw: "medium", bc: "FF198754" });
+
+    const NC = 8;
+    const rowsXml: string[] = [];
+    const mgs: string[] = [];
+
+    const mkCell = (r: number, c: number, v: string | number, s: number) => {
+      const ref = `${colName(c)}${r}`;
+      if (v === "" || v === null || v === undefined) return `<c r="${ref}" s="${s}"/>`;
+      if (typeof v === "number") return `<c r="${ref}" s="${s}"><v>${v}</v></c>`;
+      return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xesc(v)}</t></is></c>`;
+    };
+
+    const addRow = (vals: (string | number)[], stylesArr: number | number[], ht = 22) => {
+      const r = rowsXml.length + 1;
+      const padded = Array.from({ length: NC }, (_, i) => (i < vals.length ? vals[i] : ""));
+      rowsXml.push(
+        `<row r="${r}" ht="${ht}" customHeight="1">${padded
+          .map((v, i) => mkCell(r, i, v, Array.isArray(stylesArr) ? (stylesArr[i] ?? cel) : stylesArr))
+          .join("")}</row>`
+      );
+      return r;
+    };
+    const mgFull = (r: number) => mgs.push(`A${r}:${colName(NC - 1)}${r}`);
+
+    mgFull(addRow([`${info.title} — التفاصيل والتقطيع والتسعير`], t1, 30));
+    mgFull(addRow([info.sub], t2, 22));
+    addRow([], 0, 10);
+
+    // 1. تفاصيل الشبابيك (إن وُجدت أو في التصدير المنفصل)
+    if (s4.hasAnySpec || info.step4Only) {
+      mgFull(addRow(["تفاصيل ومواصفات الشبابيك"], secBlue, 25));
+      addRow(["رقم", "الاسم", `القياس (${s4.unitLabel})`, "العدد", "اتجاه الفتح", "اللون", "الزجاج", "ملاحظة"], hdr, 24);
+      s4.specs.forEach((sp, i) => {
+        const bg = i % 2 === 1 ? celEven : cel;
+        addRow([sp.num, sp.name, sp.dim, sp.qty, sp.dir || "—", sp.color || "—", sp.glass || "—", sp.note || "—"], bg, 21);
+      });
+      addRow([], 0, 10);
+    }
+
+    // 2. قائمة طلب الزجاج
+    if (s4.glassList.length > 0) {
+      mgFull(addRow([`قائمة طلب الزجاج المجمّعة (الإجمالي: ${s4.pricing.glassAreaSqM.toFixed(2)} م²)`], secGreen, 25));
+      addRow([`الطول × العرض (${s4.unitLabel})`, "نوع الزجاج", "العدد", "المساحة (م²)", "أرقام الشبابيك"], hdr, 24);
+      s4.glassList.forEach((g, i) => {
+        const bg = i % 2 === 1 ? celEven : cel;
+        const r = addRow([`${g.gStr} × ${g.hStr}`, g.glassType, g.qty, Number(g.areaSqM.toFixed(3)), g.winNums.join("، ")], bg, 21);
+        mgs.push(`E${r}:${colName(NC - 1)}${r}`);
+      });
+      addRow([], 0, 10);
+    }
+
+    // 3. قائمة تقطيع المقاطع
+    if (s4.profileGroups.length > 0) {
+      mgFull(addRow(["قائمة تقطيع المقاطع المجمّعة (Cut List)"], secGold, 25));
+      addRow(["المقطع", `المقاس (${s4.unitLabel})`, "العدد", "أرقام الشبابيك"], hdr, 24);
+      let idx = 0;
+      s4.profileGroups.forEach((grp) => {
+        grp.items.forEach((it) => {
+          const bg = idx++ % 2 === 1 ? celEven : cel;
+          const r = addRow([grp.label, it.valueStr, it.qty, it.winNums.join("، ")], [celB, celB, celB, bg, bg, bg, bg, bg], 21);
+          mgs.push(`D${r}:${colName(NC - 1)}${r}`);
+        });
+      });
+      addRow([], 0, 10);
+    }
+
+    // 4. ملخص التسعير وعرض السعر
+    const p = s4.pricing;
+    mgFull(addRow(["ملخص التسعير وعرض السعر"], secGreen, 25));
+    addRow(["البند", "القيمة"], [hdr, hdr, hdr, hdr, hdr, hdr, hdr, hdr], 24);
+    const addPriceRow = (lbl: string, val: string, style = cel) => {
+      const r = addRow([lbl, val], [celB, style, style, style, style, style, style, style], 22);
+      mgs.push(`B${r}:${colName(NC - 1)}${r}`);
+    };
+    addPriceRow(`إجمالي مساحة الشبابيك (${p.totalWindows} شباك)`, `${p.windowAreaSqM.toFixed(2)} م²`);
+    if (p.windowRate > 0) {
+      addPriceRow(`تكلفة الشبابيك (${p.windowRate} ${p.currency}/م²)`, `${p.winSubtotal.toFixed(2)} ${p.currency}`);
+    }
+    addPriceRow("إجمالي مساحة الزجاج", `${p.glassAreaSqM.toFixed(2)} م²`);
+    if (p.glassRate > 0) {
+      addPriceRow(`تكلفة الزجاج (${p.glassRate} ${p.currency}/م²)`, `${p.glassSubtotal.toFixed(2)} ${p.currency}`);
+    }
+    if (p.installCost > 0) {
+      addPriceRow("تركيب وإضافات", `${p.installCost.toFixed(2)} ${p.currency}`);
+    }
+    if (p.discountAmt > 0) {
+      addPriceRow(`خصم (${p.discountPct}%)`, `− ${p.discountAmt.toFixed(2)} ${p.currency}`);
+    }
+    const tr = addRow(["الإجمالي النهائي للعرض", `${p.grandTotal.toFixed(2)} ${p.currency}`], totS, 28);
+    mgs.push(`B${tr}:${colName(NC - 1)}${tr}`);
+
+    addRow([], 0, 10);
+    const sigR = addRow([SIG_NAME, "", "", "", `\u2066${SIG_PHONE}\u2069`], secGold, 25);
+    mgs.push(`A${sigR}:D${sigR}`, `E${sigR}:H${sigR}`);
+
+    const cWidths = [18, 16, 16, 12, 16, 14, 16, 22]
+      .map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`)
+      .join("");
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${colName(NC - 1)}${rowsXml.length}"/><sheetViews><sheetView rightToLeft="1" workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>${cWidths}</cols><sheetData>${rowsXml.join("")}</sheetData><mergeCells count="${mgs.length}">${mgs.map((m) => `<mergeCell ref="${m}"/>`).join("")}</mergeCells><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+  };
+
+  const s4Xml = info.step4 ? buildStep4Sheet(info.step4) : null;
+  const s2 = !info.step4Only && info.settings ? settingsSheet(info.settings, st) : null;
 
   const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${colName(ncols - 1)}${FR}"/><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane xSplit="3" ySplit="${HR}" topLeftCell="D${HR + 1}" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>${cols.join("")}</cols><sheetData>${sd}</sheetData><mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join("")}</mergeCells><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="${fonts.length}">${fonts.join("")}</fonts><fills count="${fills.length}">${fills.join("")}</fills><borders count="${borders.length}">${borders.join("")}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
+  const sheetEntries: { name: string; xml: string }[] = [];
+  if (info.step4Only && s4Xml) {
+    sheetEntries.push({ name: "التفاصيل والتقطيع والتسعير", xml: s4Xml });
+  } else {
+    sheetEntries.push({ name: "النتائج", xml: sheet });
+    if (s4Xml) sheetEntries.push({ name: "التقطيع والتسعير", xml: s4Xml });
+    if (s2) sheetEntries.push({ name: "الإعدادات", xml: s2 });
+  }
+
   const E = new TextEncoder();
   const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const sheetOverrides = sheetEntries
+    .map(
+      (_, i) =>
+        `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+    )
+    .join("");
+  const wbSheetsXml = sheetEntries
+    .map((e, i) => `<sheet name="${xesc(e.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`)
+    .join("");
+  const wbRelsXml = sheetEntries
+    .map(
+      (_, i) =>
+        `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`
+    )
+    .join("");
+  const styleRid = `rId${sheetEntries.length + 1}`;
+
   const files = [
     {
       name: "[Content_Types].xml",
       data: E.encode(
-        `${X}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>${s2 ? '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' : ""}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`
+        `${X}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheetOverrides}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`
       ),
     },
     {
@@ -503,20 +644,20 @@ export function buildXlsx(info: XlsxExportInfo): Blob {
     {
       name: "xl/workbook.xml",
       data: E.encode(
-        `${X}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="النتائج" sheetId="1" r:id="rId1"/>${s2 ? '<sheet name="الإعدادات" sheetId="2" r:id="rId2"/>' : ""}</sheets></workbook>`
+        `${X}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${wbSheetsXml}</sheets></workbook>`
       ),
     },
     {
       name: "xl/_rels/workbook.xml.rels",
       data: E.encode(
-        `${X}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>${s2 ? '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>' : ""}<Relationship Id="${s2 ? "rId3" : "rId2"}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`
+        `${X}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${wbRelsXml}<Relationship Id="${styleRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`
       ),
     },
     { name: "xl/styles.xml", data: E.encode(styles) },
-    { name: "xl/worksheets/sheet1.xml", data: E.encode(sheet) },
+    ...sheetEntries.map((e, i) => ({
+      name: `xl/worksheets/sheet${i + 1}.xml`,
+      data: E.encode(e.xml),
+    })),
   ];
-  if (s2) {
-    files.push({ name: "xl/worksheets/sheet2.xml", data: E.encode(s2) });
-  }
   return makeZip(files);
 }

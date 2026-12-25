@@ -5,7 +5,7 @@ import arBoldSrc from "../assets/fonts/NotoSansArabic-Bold.ttf?inline";
 import symRegSrc from "../assets/fonts/DejaVuSans.ttf?inline";
 import symBoldSrc from "../assets/fonts/DejaVuSans-Bold.ttf?inline";
 import { SIG_NAME, SIG_PHONE } from "../engine/calc";
-import type { AreaTotalItem, ExportStructUnit } from "../types";
+import type { AreaTotalItem, ExportStructUnit, Step4ExportData } from "../types";
 
 export interface PdfExportInfo {
   project: string;
@@ -21,6 +21,8 @@ export interface PdfExportInfo {
   dup?: [string, string, string, string][];
   dupOther?: number;
   areaTotals?: AreaTotalItem[];
+  step4?: Step4ExportData;
+  step4Only?: boolean;
 }
 
 interface FontBundle {
@@ -534,8 +536,9 @@ export async function buildPdf(
   info.struct.forEach((u) => u.subs.forEach(() => metaHues.push(u.hue)));
 
   let curPage: PDFPage = addNewPage();
-  let curY = TABLE_TOP;
+  let curY = info.step4Only ? TY : TABLE_TOP;
 
+  if (!info.step4Only) {
   for (let pi = 0; pi < tp; pi++) {
     if (pi > 0) {
       curPage = addNewPage();
@@ -745,7 +748,164 @@ export async function buildPdf(
         MUTED,
         H
       );
+      curY += 16;
     }
+  }
+  } // end !info.step4Only
+
+  // Optional Step 4 Sections (Specs, Cut List, Pricing) — merged or separate
+  if (info.step4) {
+    const s4 = info.step4;
+    const fw = W - 2 * M;
+    const BLUE_BG = hexToRgb("#dbeafe");
+    const BLUE_BD = hexToRgb("#3b82f6");
+    const BLUE_TX = hexToRgb("#1e3a8a");
+
+    const makeCols = (ratios: number[]) => {
+      const sum = ratios.reduce((a, b) => a + b, 0);
+      let x = W - M;
+      return ratios.map((r) => {
+        const pw = (r / sum) * fw;
+        const o = { l: x - pw, r: x, pw, cx: x - pw / 2 };
+        x -= pw;
+        return o;
+      });
+    };
+
+    const drawSimpleSection = (
+      title: string,
+      bannerBg: RGB,
+      bannerBd: RGB,
+      bannerTx: RGB,
+      headers: string[],
+      ratios: number[],
+      dataRows: string[][],
+      rowH = 21
+    ) => {
+      if (!dataRows.length) return;
+      const sc = makeCols(ratios);
+      const minNeed = (curY === TY ? 0 : 14) + 24 + 22 + Math.min(dataRows.length, 2) * rowH;
+      if (curY + minNeed > CONTENT_BOTTOM) {
+        curPage = addNewPage();
+        curY = TY;
+      } else if (curY > TY) {
+        curY += 14;
+      }
+
+      const drawHdr = (p: PDFPage, y0: number, cont = false) => {
+        drawRectTop(p, M, y0, fw, 24, bannerBg, bannerBd, 1, H);
+        drawTextVisual(
+          p,
+          `${title}${cont ? " (تابع)" : ""}`,
+          W - M - 10,
+          y0 + 12,
+          "right",
+          fBold,
+          11.5,
+          bannerTx,
+          H
+        );
+        headers.forEach((t, i) => {
+          drawRectTop(p, sc[i].l, y0 + 24, sc[i].pw, 22, FX_HEAD_BG, MUTED, 1, H);
+          drawCellText(p, t, sc[i].cx, y0 + 24, 22, sc[i].pw - 6, fBold, 9.5, INK, H);
+        });
+        return y0 + 46;
+      };
+
+      curY = drawHdr(curPage, curY, false);
+      dataRows.forEach((dr, idx) => {
+        if (curY + rowH > CONTENT_BOTTOM) {
+          curPage = addNewPage();
+          curY = drawHdr(curPage, TY, true);
+        }
+        const bg = idx % 2 ? EVEN_BG : WHITE;
+        dr.forEach((val, ci) => {
+          drawRectTop(curPage, sc[ci].l, curY, sc[ci].pw, rowH, bg, BORDER_GRAY, 0.6, H);
+          drawCellText(curPage, val, sc[ci].cx, curY, rowH, sc[ci].pw - 6, ci === 0 ? fBold : fReg, 9.2, INK, H, 2);
+        });
+        curY += rowH;
+      });
+    };
+
+    if (s4.hasAnySpec || info.step4Only) {
+      drawSimpleSection(
+        "تفاصيل ومواصفات الشبابيك",
+        BLUE_BG,
+        BLUE_BD,
+        BLUE_TX,
+        ["رقم", "الاسم", `القياس (${s4.unitLabel})`, "العدد", "اتجاه الفتح", "اللون", "الزجاج", "ملاحظة"],
+        [0.6, 1.3, 1.3, 0.65, 1.2, 1.1, 1.2, 1.8],
+        s4.specs.map((sp) => [
+          sp.num,
+          sp.name || "—",
+          sp.dim,
+          String(sp.qty),
+          sp.dir || "—",
+          sp.color || "—",
+          sp.glass || "—",
+          sp.note || "—",
+        ]),
+        22
+      );
+    }
+
+    if (s4.glassList.length > 0) {
+      drawSimpleSection(
+        `قائمة طلب الزجاج المجمّعة (الإجمالي: ${s4.pricing.glassAreaSqM.toFixed(2)} م²)`,
+        GREEN_BG,
+        GREEN_BD,
+        GREEN_TX,
+        [`الطول × العرض (${s4.unitLabel})`, "نوع الزجاج", "العدد", "المساحة (م²)", "أرقام الشبابيك"],
+        [1.6, 1.5, 0.8, 1.1, 3.0],
+        s4.glassList.map((g) => [
+          `${g.gStr} × ${g.hStr}`,
+          g.glassType,
+          String(g.qty),
+          g.areaSqM.toFixed(2),
+          g.winNums.join("، "),
+        ]),
+        22
+      );
+    }
+
+    if (s4.profileGroups.length > 0) {
+      const cutRows: string[][] = [];
+      s4.profileGroups.forEach((grp) => {
+        grp.items.forEach((it) => {
+          cutRows.push([grp.label, it.valueStr, String(it.qty), it.winNums.join("، ")]);
+        });
+      });
+      drawSimpleSection(
+        "قائمة تقطيع المقاطع المجمّعة (Cut List)",
+        GOLD_BG,
+        GOLD_BD,
+        GOLD_TEXT,
+        ["المقطع", `المقاس (${s4.unitLabel})`, "العدد", "أرقام الشبابيك"],
+        [2.0, 1.2, 0.8, 4.0],
+        cutRows,
+        21
+      );
+    }
+
+    const p = s4.pricing;
+    const priceRows: string[][] = [
+      [`إجمالي مساحة الشبابيك (${p.totalWindows} شباك)`, `${p.windowAreaSqM.toFixed(2)} م²`],
+    ];
+    if (p.windowRate > 0) {
+      priceRows.push([`تكلفة الشبابيك (${p.windowRate} ${p.currency}/م²)`, `${p.winSubtotal.toFixed(2)} ${p.currency}`]);
+    }
+    priceRows.push(["إجمالي مساحة الزجاج", `${p.glassAreaSqM.toFixed(2)} م²`]);
+    if (p.glassRate > 0) {
+      priceRows.push([`تكلفة الزجاج (${p.glassRate} ${p.currency}/م²)`, `${p.glassSubtotal.toFixed(2)} ${p.currency}`]);
+    }
+    if (p.installCost > 0) {
+      priceRows.push(["تركيب وإضافات", `${p.installCost.toFixed(2)} ${p.currency}`]);
+    }
+    if (p.discountAmt > 0) {
+      priceRows.push([`خصم (${p.discountPct}%)`, `− ${p.discountAmt.toFixed(2)} ${p.currency}`]);
+    }
+    priceRows.push(["الإجمالي النهائي للعرض", `${p.grandTotal.toFixed(2)} ${p.currency}`]);
+    drawSimpleSection("ملخص التسعير وعرض السعر", GREEN_BG, GREEN_BD, GREEN_TX, ["البند", "القيمة"], [3.2, 2.4], priceRows, 23);
   }
 
   // Stamp total page count on every page
