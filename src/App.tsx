@@ -450,6 +450,10 @@ export default function App() {
   // UI Popups, Modals & Banners
   const [welOpen, setWelOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
+  const [step4CutSel, setStep4CutSel] = useState<Record<string, boolean>>({});
+  const [s4IncSpecs, setS4IncSpecs] = useState(true);
+  const [s4IncCut, setS4IncCut] = useState(true);
+  const [s4IncPrice, setS4IncPrice] = useState(true);
   const [altOpen, setAltOpen] = useState(false);
   const [altTextOpen, setAltTextOpen] = useState(false);
   const [copyByNumOpen, setCopyByNumOpen] = useState(false);
@@ -2299,7 +2303,12 @@ export default function App() {
   };
 
   const buildMergedStep4Table = () => {
-    const s4 = buildStep4ExportData(state, res, cat);
+    const s4 = buildStep4ExportData(state, res, cat, {
+      cutSel: step4CutSel,
+      includeSpecs: s4IncSpecs,
+      includeCutList: s4IncCut,
+      includePricing: s4IncPrice,
+    });
     const specCols: { label: string; pick: (i: number) => string }[] = [];
     if (s4.specs.some((x) => x.dir)) specCols.push({ label: "اتجاه الفتح", pick: (i) => s4.specs[i]?.dir || "—" });
     if (s4.specs.some((x) => x.color)) specCols.push({ label: "اللون", pick: (i) => s4.specs[i]?.color || "—" });
@@ -4880,6 +4889,8 @@ export default function App() {
             res={res}
             cat={cat}
             pjName={pjName}
+            cutSel={step4CutSel}
+            onChangeCutSel={setStep4CutSel}
             onUpdateRowSpec={(rowRef, patch) => {
               setState((prev) => ({
                 ...prev,
@@ -4928,7 +4939,7 @@ export default function App() {
                 → النتائج
               </button>
               <button type="button" className="btn p" onClick={() => openSaveDialog()}>
-                💾 حفظ ومشاركة
+                💾 حفظ النتائج والتفاصيل
               </button>
             </>
           )}
@@ -5248,6 +5259,36 @@ export default function App() {
 
           {state.step === 5 ? (
             <>
+              <div className="s4w-sel-box">
+                <label className="s4w-sel-opt">
+                  <input
+                    type="checkbox"
+                    className="s4w-chk"
+                    checked={s4IncSpecs}
+                    onChange={(e) => setS4IncSpecs(e.target.checked)}
+                  />
+                  <span>🪟 التفاصيل</span>
+                </label>
+                <label className="s4w-sel-opt">
+                  <input
+                    type="checkbox"
+                    className="s4w-chk"
+                    checked={s4IncCut}
+                    onChange={(e) => setS4IncCut(e.target.checked)}
+                  />
+                  <span>✂️ التقطيع المحدد</span>
+                </label>
+                <label className="s4w-sel-opt">
+                  <input
+                    type="checkbox"
+                    className="s4w-chk"
+                    checked={s4IncPrice}
+                    onChange={(e) => setS4IncPrice(e.target.checked)}
+                  />
+                  <span>💰 التسعير</span>
+                </label>
+              </div>
+
               <div className="s4w-exp-sec">
                 <div className="s4w-exp-lbl">🔗 تنزيل مدمج (جدول النتائج + التفاصيل والتقطيع والتسعير)</div>
                 <div className="svgrid">
